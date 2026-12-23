@@ -26,6 +26,12 @@ export class Sidecar {
     this.save();
   }
 
+  setMany(ids: string[], patch: ThreadMeta): void {
+    if (!ids.length) return;
+    for (const id of ids) this.data[id] = { ...this.data[id], ...patch };
+    this.save();
+  }
+
   private save(): void {
     try {
       mkdirSync(dirname(this.file), { recursive: true });

@@ -1,15 +1,24 @@
 <!doctype html>
-<html lang="en" data-theme="void">
+<html lang="en" data-brand="cy" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
-    <title>pi · CyAc</title>
+    <title>pi</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!--__PI_WEB_THEMES__-->
     <script>
       try {
+        var cfg = window.__PI_WEB_THEMES__;
+        var list = cfg && Array.isArray(cfg.themes) ? cfg.themes : [];
+        var fallback = (cfg && cfg.defaultTheme) || (list[0] && list[0].id) || "cy";
+        var b = localStorage.getItem("pi-web-brand");
+        var valid = b && list.some(function (x) { return x.id === b; });
+        document.documentElement.setAttribute("data-brand", valid ? b : fallback);
         var t = localStorage.getItem("pi-web-theme");
-        if (t === "paper" || t === "void") document.documentElement.setAttribute("data-theme", t);
+        if (t === "paper") t = "light";
+        else if (t === "void") t = "dark";
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
       } catch (e) {}
     </script>
   </head>

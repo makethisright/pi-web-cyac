@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -49,5 +49,13 @@ export const config = {
     .filter(Boolean),
   /** The reverse proxy in front only forwards hosts it serves, so its X-Forwarded-Host is trusted. */
   trustProxy: /^(1|true|on|yes)$/i.test(process.env.PI_WEB_TRUST_PROXY ?? ""),
+  /** Extra directories to scan for installed cy theme packages (path-delimiter separated). */
+  themeDirs: (process.env.PI_WEB_THEME_DIRS ?? "")
+    .split(delimiter)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => resolve(expandTilde(p))),
+  /** Default theme id when a browser has no saved preference. */
+  defaultTheme: process.env.PI_WEB_THEME?.trim().toLowerCase() || undefined,
   webDir: findWebDir(),
 };

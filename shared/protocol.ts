@@ -161,6 +161,21 @@ export interface ThreadStats {
   contextWindow: number | null;
 }
 
+export interface ThemeDescriptor {
+  id: string;
+  name: string;
+  wordmark: string;
+  claim?: string;
+  darkLabel: string;
+  lightLabel: string;
+  /** Inline SVG markup for the theme's mark, if present. */
+  markSvg?: string;
+  /** Inline SVG markup for the theme's combined mark + wordmark lockup, if present. */
+  lockupSvg?: string;
+  /** URL to the scoped theme stylesheet; omitted for the built-in base "cy" theme. */
+  stylesheetUrl?: string;
+}
+
 export interface ThreadState {
   busy: boolean;
   model: ModelRef | null;
@@ -194,6 +209,7 @@ export type ClientMsg =
   | { type: "subscribe"; threadId: string }
   | { type: "unsubscribe"; threadId: string }
   | { type: "prompt"; threadId: string; text: string; behavior?: "steer" | "followUp" }
+  | { type: "regenerate"; threadId: string }
   | { type: "abort"; threadId: string }
   | { type: "set_model"; threadId: string; provider: string; modelId: string }
   | { type: "set_thinking"; threadId: string; level: string }
@@ -203,6 +219,7 @@ export type ClientMsg =
   | { type: "complete"; threadId: string; text: string; reqId: number }
   | { type: "rename"; threadId: string; name: string }
   | { type: "archive"; threadId: string; archived: boolean }
+  | { type: "archive_many"; threadIds: string[]; archived: boolean }
   | { type: "create_thread"; cwd?: string; reqId?: string };
 
 // ---------- server -> client ----------
@@ -212,6 +229,7 @@ export type DefaultModel = { provider: string; id: string } | null;
 
 export type ServerMsg =
   | { type: "hello"; defaultCwd: string; home: string; models: ModelRef[]; version: string; terminal: boolean; defaultModel: DefaultModel }
+  | { type: "models"; models: ModelRef[] }
   | { type: "default_model"; defaultModel: DefaultModel }
   | { type: "threads"; threads: ThreadSummary[] }
   | { type: "snapshot"; threadId: string; snapshot: Snapshot }

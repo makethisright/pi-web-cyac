@@ -14,8 +14,9 @@ import {
   SessionManager,
   type SessionInfo,
 } from "@earendil-works/pi-coding-agent";
-import type { ModelRef, ServerMsg, ThreadSummary } from "../shared/protocol.js";
+import type { ModelRef, PiMessage, ServerMsg, Snapshot, ThreadSummary } from "../shared/protocol.js";
 import { runBuiltin } from "./builtins.js";
+import { WEB_BUILTINS } from "./commands.js";
 import { config, expandTilde } from "./config.js";
 import { type Client, LiveThread, type ThreadOwner, toModelRef } from "./live-thread.js";
 import { Sidecar } from "./sidecar.js";
@@ -54,12 +55,17 @@ export class ThreadManager implements ThreadOwner {
 
   async availableModels(): Promise<ModelRef[]> {
     try {
-      const models = await this.models.getAvailable();
-      return models.map((m) => toModelRef(m)).filter((m): m is ModelRef => m !== null);
+      const available = await this.models.getAvailable();
+      const list = available.length ? available : this.models.getAvailableSnapshot();
+      return list.map((m) => toModelRef(m)).filter((m): m is ModelRef => m !== null);
     } catch (err) {
       console.error("[pi-web] could not list models:", err);
       return [];
     }
+  }
+
+  modelsChanged(): void {
+    void this.availableModels().then((models) => this.broadcastAll({ type: "models", models }));
   }
 
   // ---------- thread list ----------
@@ -153,7 +159,62 @@ export class ThreadManager implements ThreadOwner {
     this.threadsChanged();
   }
 
+  setArchivedMany(ids: string[], archived: boolean): void {
+    if (!ids.length) return;
+    this.sidecar.setMany(ids, { archived });
+    this.threadsChanged();
+  }
+
   // ---------- opening and creating ----------
+
+  isLive(id: string): boolean {
+    return this.live.has(id);
+  }
+
+  /** Fast read-only snapshot from the session JSONL on disk (~2ms), before extensions finish loading. */
+  async previewSnapshot(id: string): Promise<Snapshot | null> {
+    if (this.live.has(id)) return null;
+    let info = (await this.loadInfos()).find((i) => i.id === id);
+    info ??= (await this.loadInfos(true)).find((i) => i.id === id);
+    if (!info) return null;
+    const sm = SessionManager.open(info.path, config.sessionDir);
+    const ctx = sm.buildSessionContext();
+    const messages = JSON.parse(JSON.stringify(ctx.messages ?? [])) as PiMessage[];
+    let tokens = 0;
+    let cost = 0;
+    for (const m of messages) {
+      if (m.role !== "assistant" || !m.usage) continue;
+      tokens += m.usage.totalTokens ?? 0;
+      cost += m.usage.cost?.total ?? 0;
+    }
+    const model = ctx.model
+      ? (toModelRef(this.models.getModel(ctx.model.provider, ctx.model.modelId)) ?? {
+          provider: ctx.model.provider,
+          id: ctx.model.modelId,
+        })
+      : null;
+    const summary = this.fromInfo(info);
+    return {
+      thread: summary,
+      messages,
+      streamingIndex: null,
+      tools: [],
+      state: {
+        busy: false,
+        model,
+        thinkingLevel: ctx.thinkingLevel || "off",
+        thinkingLevels: [],
+        stats: { tokens, cost, contextPercent: null, contextWindow: model?.contextWindow ?? null },
+        queue: { steering: [], followUp: [] },
+        title: summary.title,
+      },
+      pendingUi: [],
+      notices: [],
+      statuses: {},
+      widgets: {},
+      commands: WEB_BUILTINS,
+    };
+  }
 
   async get(id: string): Promise<LiveThread> {
     const live = this.live.get(id);
@@ -189,6 +250,7 @@ export class ThreadManager implements ThreadOwner {
     const cwd = sessionManager.getCwd();
     const agentDir = getAgentDir();
     const settingsManager = SettingsManager.create(cwd, agentDir);
+    const savedModel = sessionManager.buildSessionContext().model;
     // SDK sessions skip pi's built-in extensions; load the same ones the pi CLI does. MCP sign-in
     // links go to the thread as a notice, since the server's own browser may be on another machine.
     let thread: LiveThread | undefined;
@@ -220,9 +282,28 @@ export class ThreadManager implements ThreadOwner {
     thread = new LiveThread(session, this);
     this.live.set(thread.id, thread);
     await thread.start();
+    // Extension-registered providers (e.g. pi-endpoints) are applied during bindExtensions() in
+    // thread.start(), after createAgentSession() already tried to resolve the model. Re-resolve now.
+    let fallbackMsg = modelFallbackMessage;
+    const savedMatch = savedModel ? this.models.getModel(savedModel.provider, savedModel.modelId) : undefined;
+    if (savedMatch && (!session.model || fallbackMsg)) {
+      await session.setModel(savedMatch);
+      fallbackMsg = undefined;
+    } else if (!session.model) {
+      const defProvider = settingsManager.getDefaultProvider();
+      const defModel = settingsManager.getDefaultModel();
+      const recovered =
+        (defProvider && defModel && this.models.getModel(defProvider, defModel)) ||
+        this.models.getAvailableSnapshot()[0];
+      if (recovered) {
+        await session.setModel(recovered);
+        fallbackMsg = undefined;
+      }
+    }
     if (setup) await setup(session);
-    if (modelFallbackMessage) thread.notify(modelFallbackMessage, "warning");
+    if (fallbackMsg) thread.notify(fallbackMsg, "warning");
     this.threadsChanged();
+    this.modelsChanged();
     return thread;
   }
 

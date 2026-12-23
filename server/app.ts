@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import type { IncomingMessage } from "node:http";
@@ -13,6 +13,7 @@ import { completeArgs } from "./commands.js";
 import { config } from "./config.js";
 import type { Client, LiveThread } from "./live-thread.js";
 import { TerminalManager } from "./terminal.js";
+import { discoverThemes, mimeType, safeResolve } from "./themes.js";
 import { ThreadManager } from "./threads.js";
 
 export interface WebServerOptions {
@@ -34,9 +35,39 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
   const port = options.port ?? config.port;
   const manager = await ThreadManager.create();
   const terminals = new TerminalManager(async (threadId) => (await manager.list()).find((t) => t.id === threadId)?.cwd);
+  const themeRegistry = discoverThemes({ extraDirs: config.themeDirs, preferredDefault: config.defaultTheme });
   const app = new Hono();
 
   app.get("/api/health", (c) => c.json({ ok: true, pi: VERSION }));
+
+  app.get("/api/themes", (c) =>
+    c.json({ themes: themeRegistry.themes, defaultTheme: themeRegistry.defaultTheme }),
+  );
+
+  app.get("/themes/:id/theme.css", (c) => {
+    const theme = themeRegistry.byId.get(c.req.param("id"));
+    if (!theme) return c.notFound();
+    return c.body(theme.stylesheet, 200, { "Content-Type": "text/css; charset=utf-8" });
+  });
+
+  app.get("/themes/:id/*", (c) => {
+    const id = c.req.param("id");
+    const theme = themeRegistry.byId.get(id);
+    if (!theme) return c.notFound();
+    const prefix = `/themes/${encodeURIComponent(id)}/`;
+    const rawPrefix = `/themes/${id}/`;
+    const rel = c.req.path.startsWith(prefix)
+      ? c.req.path.slice(prefix.length)
+      : c.req.path.startsWith(rawPrefix)
+        ? c.req.path.slice(rawPrefix.length)
+        : "";
+    const filePath = safeResolve(theme.dir, decodeURIComponent(rel));
+    if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) return c.notFound();
+    return c.body(readFileSync(filePath), 200, {
+      "Content-Type": mimeType(filePath),
+      "Cache-Control": "public, max-age=3600",
+    });
+  });
 
   app.get("/api/threads", async (c) => c.json(await manager.list()));
 
@@ -52,7 +83,20 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
 
   if (config.webDir) {
     const webDir = config.webDir;
-    const indexHtml = readFileSync(join(webDir, "index.html"), "utf8");
+    const rawIndex = readFileSync(join(webDir, "index.html"), "utf8");
+    const themeLinks = themeRegistry.themes
+      .filter((t) => t.stylesheetUrl)
+      .map((t) => `    <link rel="stylesheet" href="${t.stylesheetUrl}" />`)
+      .join("\n");
+    const themePayload = JSON.stringify({
+      themes: themeRegistry.themes,
+      defaultTheme: themeRegistry.defaultTheme,
+    }).replace(/</g, "\\u003c");
+    const themeBoot = `<script>window.__PI_WEB_THEMES__=${themePayload};</script>`;
+    const indexHtml = rawIndex
+      .replace("<!--__PI_WEB_THEMES__-->", themeBoot)
+      .replace("</head>", `${themeLinks ? `${themeLinks}\n  ` : ""}</head>`);
+    app.get("/", (c) => c.html(indexHtml));
     app.use("/*", serveStatic({ root: webDir }));
     // Single-page app: unknown paths get index.html (thread ids live in the URL hash, so this is rare).
     app.get("*", (c) => c.html(indexHtml));
@@ -66,6 +110,7 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
 
   wss.on("connection", async (ws: WebSocket) => {
     const subscriptions = new Map<string, LiveThread>();
+    const subscribed = new Set<string>();
     const client: Client = {
       send(msg: ServerMsg) {
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
@@ -86,12 +131,32 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
       try {
         switch (msg.type) {
           case "subscribe": {
-            const thread = await manager.get(msg.threadId);
-            subscriptions.set(msg.threadId, thread);
-            thread.attach(client);
+            subscribed.add(msg.threadId);
+            if (manager.isLive(msg.threadId)) {
+              const thread = await manager.get(msg.threadId);
+              if (!subscribed.has(msg.threadId)) return;
+              subscriptions.set(msg.threadId, thread);
+              thread.attach(client);
+              return;
+            }
+            const preview = await manager.previewSnapshot(msg.threadId);
+            if (preview && subscribed.has(msg.threadId)) {
+              client.send({ type: "snapshot", threadId: msg.threadId, snapshot: preview });
+            }
+            void manager
+              .get(msg.threadId)
+              .then((thread) => {
+                if (!subscribed.has(msg.threadId) || ws.readyState !== ws.OPEN) return;
+                subscriptions.set(msg.threadId, thread);
+                thread.attach(client);
+              })
+              .catch((err) => {
+                if (subscribed.has(msg.threadId)) fail(err instanceof Error ? err.message : String(err), msg.threadId);
+              });
             return;
           }
           case "unsubscribe": {
+            subscribed.delete(msg.threadId);
             subscriptions.get(msg.threadId)?.detach(client);
             subscriptions.delete(msg.threadId);
             return;
@@ -103,6 +168,9 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
           }
           case "archive":
             manager.setArchived(msg.threadId, msg.archived);
+            return;
+          case "archive_many":
+            manager.setArchivedMany(msg.threadIds, msg.archived);
             return;
           case "set_default_model": {
             if (!manager.models.getModel(msg.provider, msg.modelId)) return fail(`Model not found: ${msg.provider}/${msg.modelId}`);
@@ -117,6 +185,9 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
         switch (msg.type) {
           case "prompt":
             await thread.prompt(msg.text, msg.behavior);
+            return;
+          case "regenerate":
+            await thread.regenerate();
             return;
           case "abort":
             await thread.abort();
@@ -154,6 +225,7 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
 
     ws.on("error", () => ws.terminate());
     ws.on("close", () => {
+      subscribed.clear();
       manager.clients.delete(client);
       for (const thread of subscriptions.values()) thread.detach(client);
       subscriptions.clear();

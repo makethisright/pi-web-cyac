@@ -1,14 +1,26 @@
 import { useState } from "react";
 import type { ThreadSummary } from "../../../shared/protocol";
-import { Badge, Button, Field } from "../cyac";
+import { Badge, Button, Field, Menu } from "../cyac";
 import { send } from "../socket";
 import { useStore } from "../store";
+import { useBrandInfo } from "../theme";
 import { ago, basename, pad, tildify } from "./format";
+import { Logo } from "./Logo";
 import { SettingsModal } from "./SettingsModal";
+
+const STALE_DAYS = [1, 3, 7, 14, 30] as const;
+const DAY_MS = 86_400_000;
+
+function staleIds(threads: ThreadSummary[], days: number): string[] {
+  const cutoff = Date.now() - days * DAY_MS;
+  return threads
+    .filter((t) => !t.archived && !t.busy && !t.needsInput && Date.parse(t.modified) < cutoff)
+    .map((t) => t.id);
+}
 
 function ThreadRow({ t, index, active }: { t: ThreadSummary; index: number; active: boolean }) {
   return (
-    <li>
+    <li className="thread-item">
       <a
         href={`#/t/${encodeURIComponent(t.id)}`}
         className={`thread-row${active ? " thread-row--active" : ""}`}
@@ -36,6 +48,30 @@ function ThreadRow({ t, index, active }: { t: ThreadSummary; index: number; acti
           )}
         </span>
       </a>
+      <button
+        type="button"
+        className="thread-item__archive"
+        aria-label={t.archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
+        title={t.archived ? "Unarchive" : "Archive"}
+        onClick={(e) => {
+          e.stopPropagation();
+          send({ type: "archive", threadId: t.id, archived: !t.archived });
+        }}
+      >
+        {t.archived ? (
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+            <path d="M4 9h16v11H4z" />
+            <path d="M2 5h20v4H2z" />
+            <path d="M12 17v-5m-3 2 3-3 3 3" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+            <path d="M4 9h16v11H4z" />
+            <path d="M2 5h20v4H2z" />
+            <path d="M9 13h6" />
+          </svg>
+        )}
+      </button>
     </li>
   );
 }
@@ -46,6 +82,7 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
   const current = useStore((s) => s.current);
   const defaultCwd = useStore((s) => s.defaultCwd);
   const home = useStore((s) => s.home);
+  const info = useBrandInfo();
   const [creating, setCreating] = useState(false);
   const [cwd, setCwd] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -53,6 +90,11 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
 
   const visible = threads.filter((t) => (showArchived ? t.archived : !t.archived));
   const archivedCount = threads.filter((t) => t.archived).length;
+  const staleItems = showArchived
+    ? []
+    : STALE_DAYS.map((d) => ({ days: d, ids: staleIds(threads, d) }))
+        .filter((x) => x.ids.length > 0)
+        .map((x) => ({ value: String(x.days), label: `Older than ${x.days}d`, code: pad(x.ids.length) }));
 
   const create = () => {
     send({ type: "create_thread", cwd: cwd.trim() || defaultCwd });
@@ -65,14 +107,11 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
     <nav className="sidebar" aria-label="Threads">
       <header className="sidebar__head">
         <span className="sidebar__brand">
-          <span className="wordmark" aria-label="CyberAcme">
-            <span aria-hidden="true">
-              Cy<span className="wordmark__ber">ber</span>
-              <span className="wordmark__ac">
-                Ac<span className="wordmark__me">me</span>
-              </span>
-            </span>
-          </span>
+          {info.lockupSvg ? (
+            <Logo svg={info.lockupSvg} className="brand-lockup" title={info.name} />
+          ) : (
+            <span className="wordmark">{info.name}</span>
+          )}
         </span>
         <button
           type="button"
@@ -121,7 +160,22 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
 
       <div className="sidebar__label">
         <span>{showArchived ? "Archived" : "Threads"}</span>
-        <span>{pad(visible.length)}</span>
+        <span className="sidebar__label-end">
+          {staleItems.length > 0 && (
+            <Menu
+              size="xs"
+              variant="ghost"
+              align="right"
+              label="Archive stale"
+              items={staleItems}
+              onSelect={(v) => {
+                const ids = staleIds(threads, Number(v));
+                if (ids.length) send({ type: "archive_many", threadIds: ids, archived: true });
+              }}
+            />
+          )}
+          <span>{pad(visible.length)}</span>
+        </span>
       </div>
 
       <ul className="thread-list" onClick={() => onPicked?.()}>

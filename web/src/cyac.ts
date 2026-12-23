@@ -1,13 +1,12 @@
-// Typed access to the vendored CyAc bundle (window.CyAc). Types come from the design system's
-// own index.d.ts, copied unchanged next to the bundle.
+// Typed access to the cy-design-system bundle (window.Cy).
 import type { ComponentType } from "react";
 import "./globals";
-import "./cyac/bundle.js";
-import type * as T from "./cyac/index";
+import "cy-design-system/packages/cy/components/bundle.js";
+import type * as T from "cy-design-system/packages/cy/components/index";
 
 type WithClass<P> = P & { className?: string };
 
-export interface CyAcComponents {
+export interface CyComponents {
   Button: ComponentType<T.ButtonProps>;
   Field: ComponentType<T.FieldProps>;
   Tabs: ComponentType<T.TabsProps>;
@@ -15,6 +14,8 @@ export interface CyAcComponents {
   Badge: ComponentType<WithClass<T.BadgeProps>>;
   Readout: ComponentType<T.ReadoutProps>;
   Loader: ComponentType<T.LoaderProps>;
+  GlyphLoader: ComponentType<T.GlyphLoaderProps>;
+  GridLoader: ComponentType<T.GridLoaderProps>;
   Message: ComponentType<WithClass<T.MessageProps>>;
   Thinking: ComponentType<WithClass<T.ThinkingProps>>;
   ToolCall: ComponentType<WithClass<T.ToolCallProps>>;
@@ -26,18 +27,28 @@ export interface CyAcComponents {
   InputGroup: ComponentType<T.InputGroupProps>;
   Input: ComponentType<T.InputProps>;
   Addon: ComponentType<T.AddonProps>;
+  Checkbox: ComponentType<T.CheckboxProps>;
+  Select: ComponentType<T.SelectProps>;
+  ComboInput: ComponentType<T.ComboInputProps>;
+  Modal: ComponentType<T.ModalProps>;
+  Notice: ComponentType<T.NoticeProps>;
+  Prose: ComponentType<T.ProseProps>;
   Slug: ComponentType<T.SlugProps>;
   TickStrip: ComponentType<T.TickStripProps>;
 }
 
-const CyAc = window.CyAc as CyAcComponents;
+const Cy = window.Cy as CyComponents;
 
 export const {
   Button,
   Field,
+  Tabs,
   Panel,
   Badge,
+  Readout,
   Loader,
+  GlyphLoader,
+  GridLoader,
   Message,
   Thinking,
   ToolCall,
@@ -48,6 +59,13 @@ export const {
   Menu,
   InputGroup,
   Input,
+  Addon,
+  Checkbox,
+  Select,
+  ComboInput,
+  Modal,
+  Notice,
+  Prose,
   Slug,
   TickStrip,
-} = CyAc;
+} = Cy;

@@ -14,6 +14,7 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "ma
 
 type BuiltinOwner = {
   newThread(from: LiveThread): Promise<void>;
+  modelsChanged(): void;
 };
 
 function valueOf(r: UIResponse | undefined): string | undefined {
@@ -72,9 +73,11 @@ export async function runBuiltin(owner: BuiltinOwner, thread: LiveThread, text: 
       break;
     case "login":
       await login(thread, arg);
+      owner.modelsChanged();
       break;
     case "logout":
       await logout(thread);
+      owner.modelsChanged();
       break;
     case "settings":
       await settings(thread);
@@ -110,6 +113,7 @@ export async function runBuiltin(owner: BuiltinOwner, thread: LiveThread, text: 
       await session.reload();
       thread.pushCommands();
       thread.pushState();
+      owner.modelsChanged();
       thread.notify("Reloaded extensions, skills, prompts, themes, and context files.", "info");
       break;
   }

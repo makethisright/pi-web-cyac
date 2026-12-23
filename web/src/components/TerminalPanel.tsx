@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TermClientMsg, TermServerMsg } from "../../../shared/protocol";
 import { Badge, Button } from "../cyac";
 import { toggleTerminal, useStore } from "../store";
-import { useTheme } from "../theme";
+import { type Theme, useBrand, useTheme } from "../theme";
 import { tildify } from "./format";
 
 /**
@@ -29,30 +29,31 @@ function readHeight(): number {
   return Math.round(window.innerHeight * 0.38);
 }
 
-/** Terminal colours from the CyAc tokens of the active theme. */
-function themeFromTokens(theme: "void" | "paper"): ITheme {
+/** Terminal colours from the active theme tokens. */
+function themeFromTokens(theme: Theme): ITheme {
   const css = getComputedStyle(document.documentElement);
   const v = (name: string) => css.getPropertyValue(name).trim();
-  const dark = theme === "void";
+  const dark = theme === "dark";
+  const accent = v("--accent");
   return {
     background: v("--bg"),
     foreground: v("--ink"),
     cursor: v("--focus"),
     cursorAccent: v("--bg"),
-    selectionBackground: dark ? "#c8ff1a55" : "#1a1cf533",
+    selectionBackground: accent.startsWith("#") && accent.length === 7 ? `${accent}44` : dark ? "#c8ff1a55" : "#1a1cf533",
     black: dark ? v("--surface-raised") : v("--ink"),
-    red: v("--pulse-text"),
+    red: v("--alert-text"),
     green: v("--brand-text"),
     yellow: v("--caution-text"),
-    blue: v("--cobalt-text"),
+    blue: v("--cobalt-text") || v("--info-text"),
     magenta: dark ? "#d38cff" : "#7a2a9e",
-    cyan: v("--cyan-text"),
+    cyan: v("--info-text"),
     white: dark ? v("--ink-muted") : v("--line-strong"),
     brightBlack: dark ? v("--line-strong") : v("--ink-muted"),
-    brightRed: dark ? "#ff8ab5" : v("--pulse-text"),
-    brightGreen: dark ? v("--brand") : "#00852a",
-    brightYellow: v("--acid-text"),
-    brightBlue: dark ? "#b3b6ff" : v("--cobalt"),
+    brightRed: dark ? "#ff8ab5" : v("--alert-text"),
+    brightGreen: dark ? v("--brand") || v("--accent-text") : "#00852a",
+    brightYellow: v("--accent-text"),
+    brightBlue: dark ? "#b3b6ff" : v("--cobalt") || v("--info"),
     brightMagenta: dark ? "#e6b8ff" : "#93339c",
     brightCyan: dark ? "#8af1ff" : "#00809a",
     brightWhite: dark ? v("--ink") : v("--surface-raised"),
@@ -73,6 +74,7 @@ const KEYS: { label: string; seq: string; title: string }[] = [
 
 export function TerminalPanel({ threadId }: { threadId: string }) {
   const theme = useTheme();
+  const brand = useBrand();
   const home = useStore((s) => s.home);
   const cwd = useStore((s) => s.threads.find((t) => t.id === threadId)?.cwd);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -93,7 +95,7 @@ export function TerminalPanel({ threadId }: { threadId: string }) {
       cursorStyle: "block",
       scrollback: 5000,
       allowProposedApi: false,
-      theme: themeFromTokens(document.documentElement.getAttribute("data-theme") === "paper" ? "paper" : "void"),
+      theme: themeFromTokens(document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -193,7 +195,7 @@ export function TerminalPanel({ threadId }: { threadId: string }) {
 
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = themeFromTokens(theme);
-  }, [theme]);
+  }, [theme, brand]);
 
   const restart = useCallback(() => {
     const term = termRef.current;

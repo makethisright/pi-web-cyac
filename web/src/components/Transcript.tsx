@@ -1,6 +1,7 @@
 import { Fragment, memo, type ReactNode } from "react";
 import type { ContentBlock, Notice, PiMessage, UIRequest } from "../../../shared/protocol";
-import { Badge, Message, Thinking, ToolCall } from "../cyac";
+import { Badge, GridLoader, Message, Thinking, ToolCall } from "../cyac";
+import { send } from "../socket";
 import type { ToolRunView } from "../store";
 import { clock, seconds } from "./format";
 import { Markdown } from "./Markdown";
@@ -63,6 +64,19 @@ function partialArgs(text?: string): unknown {
   }
 }
 
+function LiveThinking({ children }: { children?: ReactNode }) {
+  return (
+    <details className="cy-disc cy-think">
+      <summary>
+        <span className="cy-disc__chev" aria-hidden="true" />
+        <span>Thinking</span>
+        <GridLoader cell={4} label="" className="thinking-grid" />
+      </summary>
+      {children ? <div className="cy-disc__body">{children}</div> : null}
+    </details>
+  );
+}
+
 function AssistantTurn({
   group,
   results,
@@ -91,9 +105,15 @@ function AssistantTurn({
         if (block.redacted && !block.thinking) return;
         const live = isLive && bi === blocks.length - 1;
         body.push(
-          <Thinking key={key} streaming={live}>
-            <div className="thinking-text">{block.thinking}</div>
-          </Thinking>,
+          live ? (
+            <LiveThinking key={key}>
+              <div className="thinking-text">{block.thinking}</div>
+            </LiveThinking>
+          ) : (
+            <Thinking key={key}>
+              <div className="thinking-text">{block.thinking}</div>
+            </Thinking>
+          ),
         );
       } else if (block.type === "toolCall") {
         const result = results.get(block.id);
@@ -132,11 +152,7 @@ function AssistantTurn({
   });
 
   if (body.length === 0 && streaming) {
-    body.push(
-      <Thinking key="wait" streaming>
-        {null}
-      </Thinking>,
-    );
+    body.push(<GridLoader key="wait" cell={5} label="Generating" />);
   }
 
   return (
@@ -240,7 +256,9 @@ export const Transcript = memo(function Transcript({
       ))}
       {groups.map((g, gi) => {
         const after = byGroup.get(gi) ?? [];
+        const isLast = gi === groups.length - 1;
         const isStreaming = streamingIndex !== null && streamingIndex >= g.start && streamingIndex <= g.end;
+        const canRegenerate = isLast && !busy && (g.kind === "assistant" || g.kind === "user");
         return (
           <Fragment key={`${g.kind}-${g.start}`}>
             {g.kind === "user" ? (
@@ -252,10 +270,26 @@ export const Transcript = memo(function Transcript({
                 group={g}
                 results={results}
                 toolRuns={toolRuns}
-                streaming={isStreaming || (busy && gi === groups.length - 1)}
+                streaming={isStreaming || (busy && isLast)}
               />
             ) : (
               <OtherMessage m={g.messages[0]!} />
+            )}
+            {canRegenerate && (
+              <div className="turn-actions">
+                <button
+                  type="button"
+                  className="turn-action"
+                  aria-label="Regenerate"
+                  title="Regenerate"
+                  onClick={() => send({ type: "regenerate", threadId })}
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
+                    <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5" />
+                    <path d="M20 4v4.5h-4.5" />
+                  </svg>
+                </button>
+              </div>
             )}
             {after.map((n) => (
               <NoticeLine key={n.id} notice={n} />
@@ -265,7 +299,7 @@ export const Transcript = memo(function Transcript({
       })}
       {waiting && (
         <Message role="assistant" name="pi">
-          <Thinking streaming>{null}</Thinking>
+          <GridLoader cell={5} label="Generating" />
         </Message>
       )}
       {pendingUi.map((req) => (

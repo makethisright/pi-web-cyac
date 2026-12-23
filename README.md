@@ -58,6 +58,12 @@ PTY support comes from `@lydell/node-pty` prebuilds (Linux, macOS and Windows on
 | `PI_WEB_SHELL` | `$SHELL` | Shell for the terminal panel |
 | `PI_WEB_ALLOWED_HOSTS` | none | Extra host names for the terminal (comma-separated, `.example.com` covers subdomains), e.g. behind your own reverse proxy |
 | `PI_WEB_TRUST_PROXY` | off | `1` when a reverse proxy that only forwards its own hosts sits in front, such as the cyac proxy: the terminal then accepts the host in its `X-Forwarded-Host` |
+| `PI_WEB_THEME` | `cyberacme` if installed, else first theme | Default theme ID when a browser has no saved choice |
+| `PI_WEB_THEME_DIRS` | none | Extra directories to scan for installed `cy` theme packages (colon-separated on Linux/macOS) |
+
+### Themes
+
+The neutral `cy` theme is built in. Any additional theme packages that follow the [`cy-design-system`](https://github.com/makethisright/cy-design-system) theme layout (`package.json` with a `"theme"` field plus `tokens.css` / `theme.css`) are discovered at startup from `~/.pi/agent/npm/node_modules`, `~/.pi/agent/git`, ancestor `node_modules`, and `PI_WEB_THEME_DIRS`, and appear in **Settings** automatically.
 
 ## Develop
 
@@ -79,8 +85,7 @@ The Package workflow typechecks and builds every push. On the default branch it 
 ```
 server/        extension.ts (the /web command), app.ts (Hono + ws server), thread manager, live sessions, ctx.ui bridge, cli.ts (standalone)
 shared/        WebSocket protocol types shared by both halves
-web/           React 18 + Vite frontend
-web/src/cyac/  Vendored CyAc bundle, CSS, types and tokens (tokens.css is generated: npm run gen:tokens)
+web/           React 18 + Vite frontend (uses components and base tokens from cy-design-system)
 ```
 
 ## Known limits
@@ -93,4 +98,4 @@ web/src/cyac/  Vendored CyAc bundle, CSS, types and tokens (tokens.css is genera
 
 ## Fonts
 
-ModeNine (`web/public/fonts`) is freely distributable on the condition that its readme travels with it; it does.
+Theme fonts are served at runtime from whichever `cy` theme packages are installed (for example `cy-theme-cyberacme` or `cy-theme-nucaloric`). ModeNine's readme (`web/public/fonts/ModeNine-readme.txt`) travels with the package per its licence.

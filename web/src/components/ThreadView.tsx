@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ThreadSummary, Widget } from "../../../shared/protocol";
-import { Button, Composer, Loader, Menu, Metric, Panel, StatusBar } from "../cyac";
+import { Button, Composer, GridLoader, Menu, Metric, Panel, StatusBar } from "../cyac";
 import { send } from "../socket";
 import { type ThreadView as View, toggleTerminal, useStore } from "../store";
 import { tildify, tokens } from "./format";
@@ -159,7 +159,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
   if (!view) {
     return (
       <main className="thread thread--loading">
-        <Loader label="Opening session" />
+        <GridLoader label="Opening session" />
       </main>
     );
   }

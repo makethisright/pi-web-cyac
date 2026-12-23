@@ -1,37 +1,75 @@
-import { useEffect, useRef } from "react";
-import { Button, Menu, Panel } from "../cyac";
+import { Button, Modal, Select } from "../cyac";
 import { send } from "../socket";
 import { useStore } from "../store";
-import { THEMES, setTheme, useTheme } from "../theme";
+import { THEMES, setBrand, setTheme, useBrand, useBrandInfo, useBrands, useTheme } from "../theme";
 import { pad } from "./format";
 
-function ThemePicker() {
+function BrandPicker() {
+  const brands = useBrands();
+  const brand = useBrand();
   const theme = useTheme();
+  if (brands.length <= 1) return null;
   return (
-    <fieldset className="settings__group">
-      <legend className="settings__label">
+    <fieldset className="settings-modal__group">
+      <legend className="settings-modal__label">
         <span>Theme</span>
-        <span>{pad(THEMES.length)}</span>
+        <span>{pad(brands.length)}</span>
       </legend>
-      <div className="theme-choices" role="radiogroup" aria-label="Theme">
-        {THEMES.map((t) => (
-          <label key={t.value} className={`theme-choice${theme === t.value ? " theme-choice--on" : ""}`}>
+      <div className="brand-choices" role="radiogroup" aria-label="Theme">
+        {brands.map((b) => (
+          <label key={b.id} className={`theme-choice${brand === b.id ? " theme-choice--on" : ""}`}>
             <input
               type="radio"
-              name="theme"
-              value={t.value}
-              checked={theme === t.value}
-              onChange={() => setTheme(t.value)}
+              name="brand"
+              value={b.id}
+              checked={brand === b.id}
+              onChange={() => setBrand(b.id)}
             />
-            <span className={`theme-choice__swatch theme-choice__swatch--${t.value}`} aria-hidden="true">
+            <span className="theme-choice__swatch" data-brand={b.id} data-theme={theme} aria-hidden="true">
               <span />
             </span>
             <span className="theme-choice__text">
-              <span className="theme-choice__name">{t.label}</span>
-              <span className="theme-choice__hint">{t.hint}</span>
+              <span className="theme-choice__name">{b.name}</span>
+              <span className="theme-choice__hint">{b.wordmark}</span>
             </span>
           </label>
         ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function ModePicker() {
+  const theme = useTheme();
+  const info = useBrandInfo();
+  return (
+    <fieldset className="settings-modal__group">
+      <legend className="settings-modal__label">
+        <span>Mode</span>
+        <span>{pad(THEMES.length)}</span>
+      </legend>
+      <div className="theme-choices" role="radiogroup" aria-label="Mode">
+        {THEMES.map((t) => {
+          const label = t.value === "dark" ? info.darkLabel : info.lightLabel;
+          return (
+            <label key={t.value} className={`theme-choice${theme === t.value ? " theme-choice--on" : ""}`}>
+              <input
+                type="radio"
+                name="theme"
+                value={t.value}
+                checked={theme === t.value}
+                onChange={() => setTheme(t.value)}
+              />
+              <span className="theme-choice__swatch" data-theme={t.value} aria-hidden="true">
+                <span />
+              </span>
+              <span className="theme-choice__text">
+                <span className="theme-choice__name">{label}</span>
+                <span className="theme-choice__hint">{t.hint}</span>
+              </span>
+            </label>
+          );
+        })}
       </div>
     </fieldset>
   );
@@ -41,69 +79,58 @@ function ThemePicker() {
 function DefaultModelPicker() {
   const models = useStore((s) => s.models);
   const current = useStore((s) => s.defaultModel);
-  const items = models.map((m) => ({ value: `${m.provider}/${m.id}`, label: m.name || m.id, code: m.provider }));
+  const options = models.map((m) => ({ value: `${m.provider}/${m.id}`, label: m.name || m.id, code: m.provider }));
   const value = current ? `${current.provider}/${current.id}` : undefined;
   // A default without credentials any more still shows, so the picker doesn't look unset.
-  if (current && !items.some((i) => i.value === value)) items.unshift({ value: value!, label: current.id, code: current.provider });
+  if (current && !options.some((i) => i.value === value)) options.unshift({ value: value!, label: current.id, code: current.provider });
+  if (options.length === 0) {
+    return (
+      <fieldset className="settings-modal__group">
+        <legend className="settings-modal__label">
+          <span>Default model</span>
+          <span>{pad(models.length)}</span>
+        </legend>
+        <p className="settings-modal__hint">No models with credentials. Use /login in a thread first.</p>
+      </fieldset>
+    );
+  }
   return (
-    <fieldset className="settings__group">
-      <legend className="settings__label">
-        <span>Default model</span>
-        <span>{pad(models.length)}</span>
-      </legend>
-      {items.length > 0 ? (
-        <Menu
-          size="s"
-          variant="secondary"
-          value={value}
-          label={current ? undefined : "Not set"}
-          items={items}
-          onSelect={(v) => {
-            const [provider, ...rest] = v.split("/");
-            send({ type: "set_default_model", provider: provider!, modelId: rest.join("/") });
-          }}
-        />
-      ) : (
-        <p className="settings__hint">No models with credentials. Use /login in a thread first.</p>
-      )}
-    </fieldset>
+    <div className="settings-modal__group">
+      <Select
+        label="Default model"
+        code={pad(models.length)}
+        options={options}
+        value={value}
+        placeholder="Not set"
+        onChange={(v) => {
+          const [provider, ...rest] = v.split("/");
+          send({ type: "set_default_model", provider: provider!, modelId: rest.join("/") });
+        }}
+      />
+    </div>
   );
 }
 
-/** App settings in a native modal dialog (focus trap, Esc to close, backdrop click closes). */
 export function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-
+  const brands = useBrands();
   return (
-    <dialog
-      ref={ref}
-      className="settings"
-      aria-label="Settings"
+    <Modal
+      open={open}
       onClose={onClose}
-      // Mouse down, not click: a press that starts inside the panel and ends on the
-      // backdrop (e.g. selecting text) must not close the dialog.
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      title="Settings"
+      code="SYS / CFG"
+      size={brands.length > 2 ? "m" : "s"}
+      footer={
+        <Button size="s" onClick={onClose} data-autofocus>
+          Done
+        </Button>
+      }
     >
-      {open && (
-        <Panel title="Settings" code="SYS / CFG" className="settings__panel">
-          <ThemePicker />
-          <DefaultModelPicker />
-          <div className="settings__actions">
-            <Button size="s" onClick={onClose} autoFocus>
-              Done
-            </Button>
-          </div>
-        </Panel>
-      )}
-    </dialog>
+      <div className="settings-modal">
+        <BrandPicker />
+        <ModePicker />
+        <DefaultModelPicker />
+      </div>
+    </Modal>
   );
 }

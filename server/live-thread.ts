@@ -217,6 +217,28 @@ export class LiveThread implements UIHost {
     await this.session.abort();
   }
 
+  /** Rewind to the last user message on the current branch and re-run it to generate a fresh reply. */
+  async regenerate(): Promise<void> {
+    if (this.session.isStreaming || this.busy) return;
+    const branch = this.session.sessionManager.getBranch();
+    let lastUserId: string | undefined;
+    for (let i = branch.length - 1; i >= 0; i--) {
+      const entry = branch[i];
+      if (entry?.type === "message" && entry.message.role === "user") {
+        lastUserId = entry.id;
+        break;
+      }
+    }
+    if (!lastUserId) {
+      this.notify("Nothing to regenerate.", "warning");
+      return;
+    }
+    const res = await this.session.navigateTree(lastUserId);
+    if (res.cancelled || !res.editorText) return;
+    this.broadcast({ type: "snapshot", threadId: this.id, snapshot: this.snapshot() });
+    await this.prompt(res.editorText);
+  }
+
   answer(response: UIResponse): void {
     this.dialogs.get(response.id)?.finish(response);
   }

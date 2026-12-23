@@ -216,6 +216,9 @@ export function handleServerMessage(msg: ServerMsg): void {
     case "hello":
       useStore.setState({ defaultCwd: msg.defaultCwd, home: msg.home, models: msg.models, defaultModel: msg.defaultModel, version: msg.version, terminalEnabled: !!msg.terminal });
       return;
+    case "models":
+      useStore.setState({ models: msg.models });
+      return;
     case "default_model":
       useStore.setState({ defaultModel: msg.defaultModel });
       return;
