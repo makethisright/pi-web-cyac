@@ -7,34 +7,32 @@ import type { ThemeDescriptor } from "../shared/protocol.js";
 const here = dirname(fileURLToPath(import.meta.url));
 
 const BASE_CY_MARK =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="currentColor">' +
-  '<path d="M0,0H102L74,28H28V74L0,102Z"/>' +
-  '<path d="M120,120H18L46,92H92V46L120,18Z"/>' +
-  '<path d="M46,46H74V74H46Z"/>' +
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">' +
+  '<path fill="#ff2e93" d="M4,24 H32 L44,44 H76 L88,24 H116 L90,68 H30 Z M44,76 H76 L96,104 H24 Z"/>' +
+  '<path fill="#94004b" d="M88,24 H116 L90,68 H74 L86,44 H76 Z M66,76 H76 L96,104 H80 Z"/>' +
   "</svg>";
 
 const BASE_CY_LOCKUP =
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 406 120" fill="currentColor">' +
-  '<path d="M0,0H102L74,28H28V74L0,102Z"/>' +
-  '<path d="M120,120H18L46,92H92V46L120,18Z"/>' +
-  '<path d="M46,46H74V74H46Z"/>' +
-  '<path d="M222.4 108.3Q203.5 108.3 190.7 102.8Q177.9 97.3 171.5 86.5Q165.1 75.7 165.1 59.9Q165.1 36.8 179.8 24.2Q194.5 11.6 222.2 11.6Q238 11.6 250 16.1Q262.1 20.6 268.8 29Q275.5 37.5 275.5 49.4H255.3Q255.3 42.6 251.1 38.1Q246.8 33.5 239.4 31.2Q231.9 28.9 221.8 28.9Q210.9 28.9 203 32.4Q195 35.8 190.7 42.4Q186.3 48.9 186.3 58.1V61.5Q186.3 70.9 190.7 77.5Q195 84.1 203.1 87.6Q211.1 91.1 222 91.1Q232.4 91.1 240 88.8Q247.5 86.6 251.7 82Q255.8 77.5 255.8 70.8H275.7Q275.7 82.5 269 90.9Q262.4 99.4 250.4 103.8Q238.4 108.3 222.4 108.3Z M338.2 106.7V68.9L292.5 13.3H317.4L348.4 52.3H349.8L381.2 13.3H404.7L358.9 68.9V106.7Z"/>' +
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 614 120" fill="currentColor">' +
+  '<path fill="#ff2e93" d="M4,24 H32 L44,44 H76 L88,24 H116 L90,68 H30 Z M44,76 H76 L96,104 H24 Z"/>' +
+  '<path fill="#94004b" d="M88,24 H116 L90,68 H74 L86,44 H76 Z M66,76 H76 L96,104 H80 Z"/>' +
+  '<path d="M174.7 63Q174.7 55.4 178.1 49.9Q181.5 44.4 187.1 41.4Q192.6 38.4 199.2 38.4Q204.6 38.4 208.9 39.7Q213.1 41.1 216.5 43.5Q219.9 45.9 222.4 48.8V31.3Q217.8 27.6 212.3 25.5Q206.8 23.4 198.4 23.4Q189.7 23.4 182.2 26.3Q174.8 29.2 169.4 34.4Q163.9 39.7 160.9 47Q157.9 54.3 157.9 63Q157.9 71.7 160.9 79Q163.9 86.3 169.4 91.6Q174.8 96.8 182.2 99.7Q189.7 102.6 198.4 102.6Q206.8 102.6 212.3 100.5Q217.8 98.4 222.4 94.7V77.2Q219.9 80.1 216.5 82.5Q213.1 84.8 208.9 86.2Q204.6 87.6 199.2 87.6Q192.6 87.6 187.1 84.6Q181.5 81.6 178.1 76.1Q174.7 70.5 174.7 63Z M263.1 65.6 285.9 101H304.3L279.4 65.6ZM245.8 25V101H261.3V25ZM255.3 38.3H270.4Q274.5 38.3 277.4 39.6Q280.4 40.9 282.1 43.5Q283.7 46 283.7 49.7Q283.7 53.3 282.1 55.8Q280.4 58.4 277.4 59.7Q274.5 61.1 270.4 61.1H255.3V73.4H271.3Q280.3 73.4 286.6 70.4Q293 67.3 296.3 61.9Q299.7 56.4 299.7 49.2Q299.7 41.9 296.3 36.5Q293 31 286.6 28Q280.3 25 271.3 25H255.3Z M331.6 83.8H371.8L369.9 71.5H333.5ZM351.5 49.6 362.9 76.1 362.7 80 372.5 101H390L351.5 20.5L313 101H330.5L340.5 79.3L340.2 75.8Z M406.3 25V101H422.2V25ZM432.1 101Q444.1 101 453.1 96.3Q462.1 91.6 467 83.1Q472 74.6 472 63Q472 51.4 467 42.9Q462.1 34.4 453.1 29.7Q444.1 25 432.1 25H416.3V39.1H431.7Q436.7 39.1 441.1 40.5Q445.5 41.9 448.9 44.8Q452.2 47.6 454.1 52.2Q456 56.7 456 63Q456 69.3 454.1 73.8Q452.2 78.4 448.9 81.2Q445.5 84.1 441.1 85.5Q436.7 86.9 431.7 86.9H416.3V101Z M492 25V101H537.9V87.4H507.5V25Z M564.7 101H603.1V87.9H564.7ZM564.7 38.1H603.1V25H564.7ZM564.7 67.1H600.9V54.2H564.7ZM554.8 25V101H569.8V25Z"/>' +
   "</svg>";
 
-/** Tag mark paths inside a monochrome lockup.svg so CSS can tint the mark in the brand colour. */
+/** Tag monochrome mark paths inside a lockup.svg so CSS can tint the mark in the brand colour. */
 function tagMarkPaths(lockupSvg: string | undefined, markSvg: string | undefined): string | undefined {
   if (!lockupSvg || !markSvg) return lockupSvg;
   const markDs = new Set([...markSvg.matchAll(/<path\b[^>]*\bd="([^"]+)"/g)].map((m) => m[1]));
   if (!markDs.size) return lockupSvg;
   return lockupSvg.replace(/<path\b([^>]*\bd="([^"]+)"[^>]*)>/g, (full, attrs: string, d: string) =>
-    markDs.has(d) && !/\bclass=/.test(attrs) ? `<path class="brand-mark"${attrs}>` : full,
+    markDs.has(d) && !/\b(class|fill)=/.test(attrs) ? `<path class="brand-mark"${attrs}>` : full,
   );
 }
 
 export const BASE_CY_THEME: ThemeDescriptor = {
   id: "cy",
-  name: "cy",
-  wordmark: "cy",
+  name: "Cradle",
+  wordmark: "Cradle",
   claim: "Escape will page on-call",
   darkLabel: "Dark",
   lightLabel: "Light",

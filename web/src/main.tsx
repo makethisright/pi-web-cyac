@@ -1,4 +1,4 @@
-import "cy-design-system/packages/cy/tokens.css";
+import "cy-design-system/packages/cy/theme.css";
 import "cy-design-system/packages/cy/components/bundle.css";
 import "./app.css";
 import { StrictMode } from "react";

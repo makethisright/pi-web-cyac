@@ -17,16 +17,15 @@ declare global {
 
 const FALLBACK_CY: ThemeDescriptor = {
   id: "cy",
-  name: "cy",
-  wordmark: "cy",
+  name: "Cradle",
+  wordmark: "Cradle",
   claim: "Escape will page on-call",
   darkLabel: "Dark",
   lightLabel: "Light",
   markSvg:
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="currentColor">' +
-    '<path d="M0,0H102L74,28H28V74L0,102Z"/>' +
-    '<path d="M120,120H18L46,92H92V46L120,18Z"/>' +
-    '<path d="M46,46H74V74H46Z"/>' +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">' +
+    '<path fill="#ff2e93" d="M4,24 H32 L44,44 H76 L88,24 H116 L90,68 H30 Z M44,76 H76 L96,104 H24 Z"/>' +
+    '<path fill="#94004b" d="M88,24 H116 L90,68 H74 L86,44 H76 Z M66,76 H76 L96,104 H80 Z"/>' +
     "</svg>",
 };
 

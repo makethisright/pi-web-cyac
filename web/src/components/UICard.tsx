@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PickItem, UIRequest, UIResponse } from "../../../shared/protocol";
-import { Button, Field, Panel } from "../cyac";
+import { Button, Field, Panel, Toggle } from "../cyac";
 import { send } from "../socket";
 import { keyToTerminal, renderAnsiLine } from "./ansi";
 import { pad } from "./format";
@@ -262,21 +262,37 @@ export function UICard({ threadId, request }: { threadId: string; request: UIReq
                   {item.description && <span className="settings__desc">{item.description}</span>}
                 </div>
                 <div className="settings__options" role="radiogroup" aria-label={item.label}>
-                  {item.options.map((opt) => (
-                    <Button
-                      key={opt}
-                      size="s"
-                      role="radio"
-                      aria-checked={opt === item.value}
-                      variant={opt === item.value ? "secondary" : "ghost"}
-                      onClick={() =>
-                        opt !== item.value &&
-                        send({ type: "ui_action", threadId, id: request.id, action: { setting: item.id, value: opt } })
+                  {item.options.length === 2 && item.options.includes("on") && item.options.includes("off") ? (
+                    <Toggle
+                      checked={item.value === "on"}
+                      onLabel="ON"
+                      offLabel="OFF"
+                      onChange={(checked) =>
+                        send({
+                          type: "ui_action",
+                          threadId,
+                          id: request.id,
+                          action: { setting: item.id, value: checked ? "on" : "off" },
+                        })
                       }
-                    >
-                      {opt}
-                    </Button>
-                  ))}
+                    />
+                  ) : (
+                    item.options.map((opt) => (
+                      <Button
+                        key={opt}
+                        size="s"
+                        role="radio"
+                        aria-checked={opt === item.value}
+                        variant={opt === item.value ? "secondary" : "ghost"}
+                        onClick={() =>
+                          opt !== item.value &&
+                          send({ type: "ui_action", threadId, id: request.id, action: { setting: item.id, value: opt } })
+                        }
+                      >
+                        {opt}
+                      </Button>
+                    ))
+                  )}
                 </div>
               </div>
             ))}
