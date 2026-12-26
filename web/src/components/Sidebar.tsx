@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ThreadSummary } from "../../../shared/protocol";
-import { Badge, Button, Field, Menu } from "../cyac";
+import { Badge, Button, Field, Icon, Menu } from "../cyac";
 import { send } from "../socket";
 import { useStore } from "../store";
 import { useBrandInfo } from "../theme";
@@ -122,9 +122,7 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
           aria-label={creating ? "Cancel new thread" : "New thread"}
           title={creating ? "Cancel" : "New thread"}
         >
-          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-            <path d="M6.5 0h3v6.5H16v3H9.5V16h-3V9.5H0v-3h6.5z" />
-          </svg>
+          <Icon name="plus" size={16} />
         </button>
       </header>
 

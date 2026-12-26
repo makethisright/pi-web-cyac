@@ -35,6 +35,13 @@ export interface CyComponents {
   Prose: ComponentType<T.ProseProps>;
   Slug: ComponentType<T.SlugProps>;
   TickStrip: ComponentType<T.TickStripProps>;
+  Icon: ComponentType<T.IconProps>;
+  Toggle: ComponentType<T.ToggleProps>;
+  RadioGroup: ComponentType<T.RadioGroupProps>;
+  Meter: ComponentType<T.MeterProps>;
+  Slot: ComponentType<T.SlotProps>;
+  SlotGrid: ComponentType<T.SlotGridProps>;
+  Stepper: ComponentType<T.StepperProps>;
 }
 
 const Cy = window.Cy as CyComponents;
@@ -68,4 +75,11 @@ export const {
   Prose,
   Slug,
   TickStrip,
+  Icon,
+  Toggle,
+  RadioGroup,
+  Meter,
+  Slot,
+  SlotGrid,
+  Stepper,
 } = Cy;
