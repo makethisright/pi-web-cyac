@@ -1,6 +1,6 @@
 {
   "name": "@makethisright/pi-web-cyac",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "pi package: a web UI for the pi coding agent (/web), styled with CyAc",
   "type": "module",
   "license": "MIT",
