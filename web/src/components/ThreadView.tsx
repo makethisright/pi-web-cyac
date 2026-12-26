@@ -1,12 +1,39 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ThreadSummary, Widget } from "../../../shared/protocol";
-import { Button, Composer, GridLoader, Menu, Metric, Panel, StatusBar } from "../cyac";
+import type { ThreadProgress, ThreadSummary, Widget } from "../../../shared/protocol";
+import { Button, Composer, GridLoader, Menu, Metric, Panel, StatusBar, Stepper } from "../cyac";
 import { send } from "../socket";
 import { type ThreadView as View, toggleTerminal, useStore } from "../store";
 import { tildify, tokens } from "./format";
 import { usePalette } from "./Palette";
 import { TerminalPanel } from "./TerminalPanel";
 import { Transcript } from "./Transcript";
+
+const LOAD_STEPS = [
+  { id: "settings", code: "01", label: "Settings" },
+  { id: "resources", code: "02", label: "Extensions" },
+  { id: "session", code: "03", label: "Session" },
+  { id: "binding", code: "04", label: "Models" },
+] as const;
+
+function useElapsedSeconds(active: boolean, startedAt?: number): number {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setElapsed(0);
+      return;
+    }
+    const base = startedAt ?? Date.now();
+    const tick = () => setElapsed((Date.now() - base) / 1000);
+    tick();
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [active, startedAt]);
+  return elapsed;
+}
+
+function formatElapsed(seconds: number): string {
+  return seconds >= 1 ? `${seconds.toFixed(1)}s` : "";
+}
 
 function Widgets({ widgets, placement }: { widgets: Record<string, Widget>; placement: Widget["placement"] }) {
   const entries = Object.entries(widgets).filter(([, w]) => w.placement === placement);
@@ -22,19 +49,30 @@ function Widgets({ widgets, placement }: { widgets: Record<string, Widget>; plac
   );
 }
 
-function Header({ thread, view }: { thread?: ThreadSummary; view: View }) {
+function Header({
+  thread,
+  view,
+  fallbackTitle,
+  fallbackCwd,
+}: {
+  thread?: ThreadSummary;
+  view?: View;
+  fallbackTitle?: string;
+  fallbackCwd?: string;
+}) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   const threadId = useStore((s) => s.current)!;
   const home = useStore((s) => s.home);
-  const title = view.state.extTitle || view.state.title || thread?.title || "Thread";
+  const title = view?.state.extTitle || view?.state.title || thread?.title || fallbackTitle || "Thread";
+  const cwd = thread?.cwd || fallbackCwd || "";
   const archived = !!thread?.archived;
   const terminalEnabled = useStore((s) => s.terminalEnabled);
   const terminalOpen = useStore((s) => !!s.terminalOpen[threadId]);
 
   return (
     <header className="thread-head">
-      {renaming ? (
+      {renaming && view ? (
         <form
           className="thread-head__rename"
           onSubmit={(e) => {
@@ -60,8 +98,8 @@ function Header({ thread, view }: { thread?: ThreadSummary; view: View }) {
           {title}
         </h1>
       )}
-      <span className="thread-head__cwd" title={thread?.cwd}>
-        {thread ? tildify(thread.cwd, home) : ""}
+      <span className="thread-head__cwd" title={cwd}>
+        {cwd ? tildify(cwd, home) : ""}
       </span>
       <span className="thread-head__actions">
         {terminalEnabled && (
@@ -76,26 +114,66 @@ function Header({ thread, view }: { thread?: ThreadSummary; view: View }) {
             Terminal
           </Button>
         )}
-        <Menu
-          size="s"
-          variant="ghost"
-          align="right"
-          label="Thread"
-          items={[
-            { value: "rename", label: "Rename" },
-            { value: "archive", label: archived ? "Unarchive" : "Archive" },
-          ]}
-          onSelect={(v) => {
-            if (v === "rename") {
-              setName(thread?.name ?? title);
-              setRenaming(true);
-            } else if (v === "archive") {
-              send({ type: "archive", threadId, archived: !archived });
-            }
-          }}
-        />
+        {view && (
+          <Menu
+            size="s"
+            variant="ghost"
+            align="right"
+            label="Thread"
+            items={[
+              { value: "rename", label: "Rename" },
+              { value: "archive", label: archived ? "Unarchive" : "Archive" },
+            ]}
+            onSelect={(v) => {
+              if (v === "rename") {
+                setName(thread?.name ?? title);
+                setRenaming(true);
+              } else if (v === "archive") {
+                send({ type: "archive", threadId, archived: !archived });
+              }
+            }}
+          />
+        )}
       </span>
     </header>
+  );
+}
+
+function LoadingState({ progress, startedAt }: { progress: ThreadProgress; startedAt?: number }) {
+  const elapsed = useElapsedSeconds(true, startedAt);
+  const elapsedText = formatElapsed(elapsed);
+  const steps = LOAD_STEPS.map((s, idx) => {
+    const n = idx + 1;
+    const status: "done" | "active" | "pending" = n < progress.step ? "done" : n === progress.step ? "active" : "pending";
+    return { ...s, status };
+  });
+  return (
+    <div className="thread-loading" role="status" aria-live="polite">
+      <div className="thread-loading__head">
+        <GridLoader label={progress.label} />
+        <span className="thread-loading__meta">
+          {progress.step}/{progress.total}
+          {elapsedText ? ` · ${elapsedText}` : ""}
+        </span>
+      </div>
+      <Stepper steps={steps} active={progress.step - 1} label="Session startup progress" />
+      {progress.detail && <div className="thread-loading__detail">{progress.detail}</div>}
+    </div>
+  );
+}
+
+function WarmingStrip({ progress, startedAt }: { progress: ThreadProgress; startedAt?: number }) {
+  const elapsed = useElapsedSeconds(true, startedAt);
+  const elapsedText = formatElapsed(elapsed);
+  return (
+    <div className="warming-strip" role="status" aria-live="polite">
+      <GridLoader label={progress.label} cell={5} />
+      {progress.detail && <span className="warming-strip__detail">{progress.detail}</span>}
+      <span className="warming-strip__meta">
+        {progress.step}/{progress.total}
+        {elapsedText ? ` · ${elapsedText}` : ""}
+      </span>
+    </div>
   );
 }
 
@@ -120,6 +198,7 @@ function useStickToBottom(dep: unknown) {
 
 export function ThreadView({ threadId }: { threadId: string }) {
   const view = useStore((s) => s.views[threadId]);
+  const loadingInfo = useStore((s) => s.loading[threadId]);
   const thread = useStore((s) => s.threads.find((t) => t.id === threadId));
   const models = useStore((s) => s.models);
   const home = useStore((s) => s.home);
@@ -128,18 +207,6 @@ export function ThreadView({ threadId }: { threadId: string }) {
   const terminalEnabled = useStore((s) => s.terminalEnabled);
   const terminalOpen = useStore((s) => !!s.terminalOpen[threadId]);
 
-  // Ctrl+` shows and hides the terminal, as in most editors.
-  useEffect(() => {
-    if (!terminalEnabled) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "`") {
-        e.preventDefault();
-        toggleTerminal(threadId);
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [threadId, terminalEnabled]);
   const busyNow = !!view?.state.busy;
   const submit = (text: string) => {
     if (!text.trim()) return;
@@ -157,9 +224,20 @@ export function ThreadView({ threadId }: { threadId: string }) {
   }, [editorSeq]);
 
   if (!view) {
+    const progress: ThreadProgress = loadingInfo?.progress ?? {
+      phase: "resources",
+      label: "Opening session",
+      step: 2,
+      total: 4,
+    };
+    const fallbackCwd = loadingInfo?.cwd ?? thread?.cwd;
     return (
-      <main className="thread thread--loading">
-        <GridLoader label="Opening session" />
+      <main className="thread">
+        <Header thread={thread} fallbackTitle={loadingInfo?.title ?? "New thread"} fallbackCwd={fallbackCwd} />
+        <div className="thread__scroll thread__scroll--center">
+          <LoadingState progress={progress} startedAt={loadingInfo?.startedAt} />
+        </div>
+        {terminalEnabled && terminalOpen && <TerminalPanel key={threadId} threadId={threadId} cwd={fallbackCwd} />}
       </main>
     );
   }
@@ -232,8 +310,9 @@ export function ThreadView({ threadId }: { threadId: string }) {
           </div>
         )}
       </div>
-      {terminalEnabled && terminalOpen && <TerminalPanel threadId={threadId} />}
+      {terminalEnabled && terminalOpen && <TerminalPanel key={threadId} threadId={threadId} cwd={thread?.cwd} />}
       <div className="thread__bottom">
+        {view.loading && <WarmingStrip progress={view.loading} startedAt={loadingInfo?.startedAt} />}
         <Widgets widgets={view.widgets} placement="aboveEditor" />
         <div className="composer-wrap" onKeyDownCapture={palette.onKeyDownCapture}>
           {palette.element}

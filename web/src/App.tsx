@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Badge, Button, GridLoader } from "./cyac";
+import { Badge, Button, GridLoader, Icon } from "./cyac";
 import { Sidebar } from "./components/Sidebar";
+import { TerminalPanel } from "./components/TerminalPanel";
 import { ThreadView } from "./components/ThreadView";
 import { Logo } from "./components/Logo";
-import { useStore } from "./store";
+import { send } from "./socket";
+import { beginCreateThread, STANDALONE_TERMINAL_KEY, toggleTerminal, useStore } from "./store";
 import { useBrandInfo } from "./theme";
 
 function Errors() {
@@ -23,6 +25,10 @@ function Errors() {
 
 function Splash() {
   const info = useBrandInfo();
+  const defaultCwd = useStore((s) => s.defaultCwd);
+  const terminalEnabled = useStore((s) => s.terminalEnabled);
+  const terminalOpen = useStore((s) => !!s.terminalOpen[STANDALONE_TERMINAL_KEY]);
+  const creating = useStore((s) => !!s.creatingThread);
   return (
     <main className="thread thread--empty">
       <div className="splash">
@@ -37,6 +43,31 @@ function Splash() {
           )}
         </h1>
         {info.claim && <span className="splash__caption">[{info.claim.toUpperCase()}]</span>}
+        <div className="splash__actions">
+          <Button
+            size="s"
+            variant="primary"
+            disabled={creating}
+            onClick={() => {
+              const reqId = beginCreateThread(defaultCwd);
+              send({ type: "create_thread", cwd: defaultCwd, reqId });
+            }}
+          >
+            {creating ? "Starting…" : "New thread"}
+          </Button>
+          {terminalEnabled && (
+            <Button
+              size="s"
+              variant={terminalOpen ? "secondary" : "ghost"}
+              code="TTY"
+              aria-pressed={terminalOpen}
+              title="Open a shell in the default working directory (Ctrl+`)"
+              onClick={() => toggleTerminal(STANDALONE_TERMINAL_KEY)}
+            >
+              <Icon name="terminal" size={14} /> Terminal
+            </Button>
+          )}
+        </div>
       </div>
     </main>
   );
@@ -46,6 +77,9 @@ export function App() {
   const current = useStore((s) => s.current);
   const connected = useStore((s) => s.connected);
   const everConnected = useStore((s) => s.everConnected);
+  const defaultCwd = useStore((s) => s.defaultCwd);
+  const terminalEnabled = useStore((s) => s.terminalEnabled);
+  const standaloneTerminalOpen = useStore((s) => !!s.terminalOpen[STANDALONE_TERMINAL_KEY]);
   const info = useBrandInfo();
   const [navOpen, setNavOpen] = useState(false);
 
@@ -53,6 +87,19 @@ export function App() {
     const title = useStore.getState().threads.find((t) => t.id === current)?.title;
     document.title = title ? `${title} · pi` : `pi · ${info.wordmark}`;
   }, [current, info.wordmark]);
+
+  // Ctrl+` toggles the terminal everywhere: thread shell when viewing a thread, standalone shell otherwise.
+  useEffect(() => {
+    if (!terminalEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "`") {
+        e.preventDefault();
+        toggleTerminal(useStore.getState().current ?? STANDALONE_TERMINAL_KEY);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [terminalEnabled]);
 
   if (!everConnected) {
     return (
@@ -84,7 +131,16 @@ export function App() {
             <span>Reconnecting to the server.</span>
           </div>
         )}
-        {current ? <ThreadView key={current} threadId={current} /> : <Splash />}
+        {current ? (
+          <ThreadView key={current} threadId={current} />
+        ) : (
+          <>
+            <Splash />
+            {terminalEnabled && standaloneTerminalOpen && (
+              <TerminalPanel key={STANDALONE_TERMINAL_KEY} cwd={defaultCwd} />
+            )}
+          </>
+        )}
       </div>
       <Errors />
     </div>

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import type { IncomingMessage } from "node:http";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { getAgentDir, SettingsManager, VERSION } from "@earendil-works/pi-coding-agent";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -10,9 +10,9 @@ import { Hono } from "hono";
 import { type WebSocket, WebSocketServer } from "ws";
 import type { ClientMsg, DefaultModel, ServerMsg } from "../shared/protocol.js";
 import { completeArgs } from "./commands.js";
-import { config } from "./config.js";
+import { config, expandTilde } from "./config.js";
 import type { Client, LiveThread } from "./live-thread.js";
-import { TerminalManager } from "./terminal.js";
+import { TerminalManager, type TerminalTarget } from "./terminal.js";
 import { discoverThemes, mimeType, safeResolve } from "./themes.js";
 import { ThreadManager } from "./threads.js";
 
@@ -34,7 +34,7 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
   const host = options.host ?? config.host;
   const port = options.port ?? config.port;
   const manager = await ThreadManager.create();
-  const terminals = new TerminalManager(async (threadId) => (await manager.list()).find((t) => t.id === threadId)?.cwd);
+  const terminals = new TerminalManager();
   const themeRegistry = discoverThemes({ extraDirs: config.themeDirs, preferredDefault: config.defaultTheme });
   const app = new Hono();
 
@@ -118,7 +118,8 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
     };
     manager.clients.add(client);
 
-    const fail = (message: string, threadId?: string) => client.send({ type: "error", message, threadId });
+    const fail = (message: string, threadId?: string, reqId?: string) =>
+      client.send({ type: "error", message, threadId, reqId });
 
     ws.on("message", async (data) => {
       let msg: ClientMsg;
@@ -128,6 +129,7 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
         return fail("Malformed message");
       }
       const threadId = "threadId" in msg ? msg.threadId : undefined;
+      const reqId = "reqId" in msg && typeof msg.reqId === "string" ? msg.reqId : undefined;
       try {
         switch (msg.type) {
           case "subscribe": {
@@ -139,6 +141,17 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
               thread.attach(client);
               return;
             }
+            manager.watchOpening(msg.threadId, client);
+            const opening = manager.getOpeningInfo(msg.threadId);
+            if (opening) {
+              client.send({
+                type: "thread_progress",
+                threadId: opening.id,
+                cwd: opening.cwd,
+                title: opening.title,
+                progress: opening.progress,
+              });
+            }
             const preview = await manager.previewSnapshot(msg.threadId);
             if (preview && subscribed.has(msg.threadId)) {
               client.send({ type: "snapshot", threadId: msg.threadId, snapshot: preview });
@@ -146,24 +159,47 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
             void manager
               .get(msg.threadId)
               .then((thread) => {
+                manager.unwatchOpening(msg.threadId, client);
                 if (!subscribed.has(msg.threadId) || ws.readyState !== ws.OPEN) return;
                 subscriptions.set(msg.threadId, thread);
                 thread.attach(client);
               })
               .catch((err) => {
+                manager.unwatchOpening(msg.threadId, client);
                 if (subscribed.has(msg.threadId)) fail(err instanceof Error ? err.message : String(err), msg.threadId);
               });
             return;
           }
           case "unsubscribe": {
             subscribed.delete(msg.threadId);
+            manager.unwatchOpening(msg.threadId, client);
             subscriptions.get(msg.threadId)?.detach(client);
             subscriptions.delete(msg.threadId);
             return;
           }
           case "create_thread": {
-            const thread = await manager.create(msg.cwd || undefined);
-            client.send({ type: "focus", threadId: thread.id, reqId: msg.reqId });
+            let createdId: string | undefined;
+            const promise = manager.startCreate(msg.cwd || undefined, ({ id, cwd, warmReady }) => {
+              createdId = id;
+              manager.watchOpening(id, client);
+              if (!warmReady) {
+                const opening = manager.getOpeningInfo(id);
+                if (opening) {
+                  client.send({
+                    type: "thread_progress",
+                    threadId: opening.id,
+                    cwd,
+                    title: opening.title,
+                    progress: opening.progress,
+                  });
+                }
+              }
+              client.send({ type: "focus", threadId: id, reqId: msg.reqId });
+            });
+            void promise.catch((err) => {
+              if (createdId && subscribed.has(createdId)) return;
+              fail(err instanceof Error ? err.message : String(err), createdId, msg.reqId);
+            });
             return;
           }
           case "archive":
@@ -219,12 +255,13 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
             return;
         }
       } catch (err) {
-        fail(err instanceof Error ? err.message : String(err), threadId);
+        fail(err instanceof Error ? err.message : String(err), threadId, reqId);
       }
     });
 
     ws.on("error", () => ws.terminate());
     ws.on("close", () => {
+      for (const id of subscribed) manager.unwatchOpening(id, client);
       subscribed.clear();
       manager.clients.delete(client);
       for (const thread of subscriptions.values()) thread.detach(client);
@@ -255,10 +292,26 @@ export async function startServer(options: WebServerOptions = {}): Promise<WebSe
       return;
     }
     const threadId = reqUrl.searchParams.get("thread");
+    const rawCwd = reqUrl.searchParams.get("cwd");
     // A shell is a step past prompting the agent, so only pages served by this server may open one:
     // another site open in the same browser must not reach it through the tailnet address.
-    if (reqUrl.pathname === "/ws/term" && config.terminal && threadId && allowedHost(req) && sameOrigin(req)) {
-      termWss.handleUpgrade(req, socket, head, (ws) => void terminals.handle(ws, threadId));
+    if (reqUrl.pathname === "/ws/term" && config.terminal && allowedHost(req) && sameOrigin(req)) {
+      let target: TerminalTarget;
+      if (threadId) {
+        target = {
+          key: `thread:${threadId}`,
+          notFoundMessage: "Unknown thread",
+          resolveCwd: () => manager.cwdFor(threadId),
+        };
+      } else {
+        const dir = rawCwd ? resolve(expandTilde(rawCwd)) : config.defaultCwd;
+        target = {
+          key: `cwd:${dir}`,
+          notFoundMessage: `Working directory does not exist: ${dir}`,
+          resolveCwd: async () => (existsSync(dir) && statSync(dir).isDirectory() ? dir : undefined),
+        };
+      }
+      termWss.handleUpgrade(req, socket, head, (ws) => void terminals.handle(ws, target));
       return;
     }
     socket.destroy();

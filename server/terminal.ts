@@ -5,10 +5,12 @@ import type { WebSocket } from "ws";
 import type { TermClientMsg, TermServerMsg } from "../shared/protocol.js";
 
 /**
- * Interactive shells for the web UI's terminal panel. Each thread gets at most one shell,
- * started in the thread's working directory. The shell outlives the browser tab: closing the panel
- * or losing the connection only detaches, and reattaching replays recent output. It ends when the
- * shell exits, when someone kills it from the panel, or when the server stops.
+ * Interactive shells for the web UI's terminal panel. Shells are keyed either to a thread
+ * (started in that thread's working directory) or standalone (started in the server's default
+ * or requested working directory, with no thread required). Each shell outlives the browser tab:
+ * closing the panel or losing the connection only detaches, and reattaching replays recent
+ * output. It ends when the shell exits, when someone kills it from the panel, or when the server
+ * stops.
  */
 
 interface IPty {
@@ -118,39 +120,46 @@ class Shell {
   }
 }
 
+export interface TerminalTarget {
+  /** Stable shell key (e.g. "thread:<id>" or "cwd:<dir>"). */
+  key: string;
+  /** Label used in error messages if the cwd cannot be resolved. */
+  notFoundMessage?: string;
+  resolveCwd: () => Promise<string | undefined>;
+}
+
 export class TerminalManager {
   private shells = new Map<string, Shell>();
-  /** Shells being started, so two opens for one thread share a single shell. */
+  /** Shells being started, so two opens for one key share a single shell. */
   private pending = new Map<string, Promise<Shell>>();
   private closed = false;
 
-  constructor(private resolveCwd: (threadId: string) => Promise<string | undefined>) {}
-
-  /** Serve one browser's terminal socket for a thread. */
-  async handle(ws: WebSocket, threadId: string): Promise<void> {
+  /** Serve one browser's terminal socket for a thread or standalone working directory. */
+  async handle(ws: WebSocket, target: TerminalTarget): Promise<void> {
     const send = (msg: TermServerMsg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
     let shell: Shell | undefined;
+    const { key } = target;
 
     const start = async (cols: number, rows: number): Promise<Shell> => {
-      const existing = this.shells.get(threadId);
+      const existing = this.shells.get(key);
       if (existing && !existing.exited) {
         // Reattaching from a panel of another size: the shell takes the newest size.
         existing.pty.resize(cols, rows);
         return existing;
       }
-      let creating = this.pending.get(threadId);
+      let creating = this.pending.get(key);
       if (!creating) {
         creating = (async () => {
-          const cwd = await this.resolveCwd(threadId);
+          const cwd = await target.resolveCwd();
           if (this.closed) throw new Error("Server is shutting down");
-          if (!cwd) throw new Error("Unknown thread");
+          if (!cwd) throw new Error(target.notFoundMessage ?? "Unknown thread");
           const created = new Shell(cwd, cols, rows, () => {
-            if (this.shells.get(threadId) === created) this.shells.delete(threadId);
+            if (this.shells.get(key) === created) this.shells.delete(key);
           });
-          this.shells.set(threadId, created);
+          this.shells.set(key, created);
           return created;
-        })().finally(() => this.pending.delete(threadId));
-        this.pending.set(threadId, creating);
+        })().finally(() => this.pending.delete(key));
+        this.pending.set(key, creating);
       }
       return creating;
     };

@@ -14,7 +14,7 @@ import {
   SessionManager,
   type SessionInfo,
 } from "@earendil-works/pi-coding-agent";
-import type { ModelRef, PiMessage, ServerMsg, Snapshot, ThreadSummary } from "../shared/protocol.js";
+import type { ModelRef, PiMessage, ServerMsg, Snapshot, ThreadProgress, ThreadSummary } from "../shared/protocol.js";
 import { runBuiltin } from "./builtins.js";
 import { WEB_BUILTINS } from "./commands.js";
 import { config, expandTilde } from "./config.js";
@@ -22,6 +22,33 @@ import { type Client, LiveThread, type ThreadOwner, toModelRef } from "./live-th
 import { Sidecar } from "./sidecar.js";
 
 const LIST_TTL_MS = 5_000;
+const MAX_WARM_LOADERS = 2;
+const REFILL_DELAY_MS = 250;
+
+interface WarmBundle {
+  loader: DefaultResourceLoader;
+  settingsManager: SettingsManager;
+  mcpHost: { thread?: LiveThread };
+}
+
+interface WarmEntry {
+  promise: Promise<WarmBundle>;
+  done: boolean;
+}
+
+export interface OpeningInfo {
+  id: string;
+  cwd: string;
+  title: string;
+  progress: ThreadProgress;
+}
+
+const DEFAULT_PROGRESS: ThreadProgress = {
+  phase: "resources",
+  label: "Loading extensions & tools",
+  step: 2,
+  total: 4,
+};
 
 function shorten(text: string, max = 60): string {
   const line = text.trim().split("\n")[0]?.trim() ?? "";
@@ -36,6 +63,12 @@ export class ThreadManager implements ThreadOwner {
   readonly clients = new Set<Client>();
   private readonly live = new Map<string, LiveThread>();
   private readonly opening = new Map<string, Promise<LiveThread>>();
+  private readonly openingCwd = new Map<string, string>();
+  private readonly openingProgress = new Map<string, ThreadProgress>();
+  private readonly openingWatchers = new Map<string, Set<Client>>();
+  private readonly warmLoaders = new Map<string, WarmEntry>();
+  private readonly refillTimers = new Set<NodeJS.Timeout>();
+  private closed = false;
   private readonly sidecar = new Sidecar(config.stateFile);
   private infos: SessionInfo[] = [];
   private infosAt = 0;
@@ -50,6 +83,9 @@ export class ThreadManager implements ThreadOwner {
     const manager = new ThreadManager(models);
     manager.sweepTimer = setInterval(() => manager.sweep(), 60_000);
     manager.sweepTimer.unref();
+    // Pre-warm a resource loader for the default working directory in the background
+    // so opening the first new thread avoids waiting on extension initialization.
+    manager.prewarm(config.defaultCwd);
     return manager;
   }
 
@@ -171,6 +207,142 @@ export class ThreadManager implements ThreadOwner {
     return this.live.has(id);
   }
 
+  /** Instant cwd lookup covering live threads, threads currently booting, and persisted sessions. */
+  async cwdFor(id: string): Promise<string | undefined> {
+    const live = this.live.get(id);
+    if (live) return live.session.sessionManager.getCwd();
+    const pending = this.openingCwd.get(id);
+    if (pending) return pending;
+    const infos = await this.loadInfos();
+    const found = infos.find((i) => i.id === id) ?? (await this.loadInfos(true)).find((i) => i.id === id);
+    return found?.cwd;
+  }
+
+  getOpeningInfo(id: string): OpeningInfo | undefined {
+    const cwd = this.openingCwd.get(id);
+    if (!cwd) return undefined;
+    const info = this.infos.find((i) => i.id === id);
+    return {
+      id,
+      cwd,
+      title: info ? this.fromInfo(info).title : "New thread",
+      progress: this.openingProgress.get(id) ?? DEFAULT_PROGRESS,
+    };
+  }
+
+  watchOpening(id: string, client: Client): void {
+    let set = this.openingWatchers.get(id);
+    if (!set) {
+      set = new Set();
+      this.openingWatchers.set(id, set);
+    }
+    set.add(client);
+  }
+
+  unwatchOpening(id: string, client: Client): void {
+    const set = this.openingWatchers.get(id);
+    if (!set) return;
+    set.delete(client);
+    if (set.size === 0) this.openingWatchers.delete(id);
+  }
+
+  private emitProgress(id: string, progress: ThreadProgress): void {
+    this.openingProgress.set(id, progress);
+    const watchers = this.openingWatchers.get(id);
+    if (!watchers || watchers.size === 0) return;
+    const cwd = this.openingCwd.get(id);
+    const info = this.infos.find((i) => i.id === id);
+    const msg: ServerMsg = {
+      type: "thread_progress",
+      threadId: id,
+      cwd,
+      title: info ? this.fromInfo(info).title : "New thread",
+      progress,
+    };
+    for (const client of watchers) client.send(msg);
+  }
+
+  invalidateWarm(): void {
+    this.warmLoaders.clear();
+  }
+
+  private buildBundle(cwd: string): Promise<WarmBundle> {
+    const agentDir = getAgentDir();
+    const settingsManager = SettingsManager.create(cwd, agentDir);
+    const mcpHost: { thread?: LiveThread } = {};
+    // SDK sessions skip pi's built-in extensions; load the same ones the pi CLI does. MCP sign-in
+    // links go to the thread as a notice, since the server's own browser may be on another machine.
+    const loader = new DefaultResourceLoader({
+      cwd,
+      agentDir,
+      settingsManager,
+      extensionFactories: [
+        { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
+        { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
+        {
+          name: "mcp",
+          factory: createMcpExtension({
+            openUrl: (url) => mcpHost.thread?.notify(`MCP sign-in: [open the authorization page](${url})`, "info"),
+          }),
+          replaceable: true,
+          builtin: true,
+        },
+      ] as never,
+    });
+    return loader.reload().then(() => ({ loader, settingsManager, mcpHost }));
+  }
+
+  private prewarm(cwd: string): void {
+    if (this.closed) return;
+    let dir: string;
+    try {
+      dir = resolve(expandTilde(cwd));
+      assertDir(dir);
+    } catch {
+      return;
+    }
+    if (this.warmLoaders.has(dir)) return;
+    while (this.warmLoaders.size >= MAX_WARM_LOADERS) {
+      const oldest = this.warmLoaders.keys().next().value;
+      if (!oldest) break;
+      this.warmLoaders.delete(oldest);
+    }
+    const entry: WarmEntry = {
+      done: false,
+      promise: this.buildBundle(dir),
+    };
+    entry.promise.then(
+      () => {
+        entry.done = true;
+      },
+      () => {
+        if (this.warmLoaders.get(dir) === entry) this.warmLoaders.delete(dir);
+      },
+    );
+    this.warmLoaders.set(dir, entry);
+  }
+
+  private schedulePrewarm(cwd: string): void {
+    if (this.closed) return;
+    const timer = setTimeout(() => {
+      this.refillTimers.delete(timer);
+      this.prewarm(cwd);
+    }, REFILL_DELAY_MS);
+    timer.unref();
+    this.refillTimers.add(timer);
+  }
+
+  private hasReadyWarm(cwd: string): boolean {
+    return !!this.warmLoaders.get(resolve(expandTilde(cwd)))?.done;
+  }
+
+  private takeWarm(cwd: string): WarmEntry | undefined {
+    const entry = this.warmLoaders.get(cwd);
+    if (!entry) return undefined;
+    this.warmLoaders.delete(cwd);
+    return entry;
+  }
+
   /** Fast read-only snapshot from the session JSONL on disk (~2ms), before extensions finish loading. */
   async previewSnapshot(id: string): Promise<Snapshot | null> {
     if (this.live.has(id)) return null;
@@ -213,6 +385,7 @@ export class ThreadManager implements ThreadOwner {
       statuses: {},
       widgets: {},
       commands: WEB_BUILTINS,
+      loading: this.openingProgress.get(id) ?? DEFAULT_PROGRESS,
     };
   }
 
@@ -225,62 +398,105 @@ export class ThreadManager implements ThreadOwner {
       let info = (await this.loadInfos()).find((i) => i.id === id);
       info ??= (await this.loadInfos(true)).find((i) => i.id === id);
       if (!info) throw new Error(`Unknown thread ${id}`);
-      return this.openPath(info.path);
+      return this.openPath(info.path, info.id);
     })().finally(() => this.opening.delete(id));
     this.opening.set(id, promise);
     return promise;
   }
 
-  async create(cwd: string = config.defaultCwd): Promise<LiveThread> {
+  /**
+   * Starts creating a new thread, firing onCreated as soon as the session ID is allocated (~1ms)
+   * so callers can focus the thread immediately while extensions finish loading.
+   */
+  startCreate(
+    cwd: string = config.defaultCwd,
+    onCreated?: (info: { id: string; cwd: string; warmReady: boolean }) => void,
+  ): Promise<LiveThread> {
     // "~"/"~/…" from the new-thread form (or the API) resolve to the home directory.
     const dir = resolve(expandTilde(cwd));
     assertDir(dir);
-    return this.adopt(SessionManager.create(dir, config.sessionDir));
+    const sm = SessionManager.create(dir, config.sessionDir);
+    const id = sm.getSessionId();
+    const warmReady = this.hasReadyWarm(dir);
+    this.openingCwd.set(id, dir);
+    if (!warmReady) {
+      this.openingProgress.set(id, { phase: "settings", label: "Preparing session", step: 1, total: 4 });
+    }
+    const promise = this.adopt(sm).finally(() => {
+      this.opening.delete(id);
+      this.openingCwd.delete(id);
+      this.openingProgress.delete(id);
+      this.openingWatchers.delete(id);
+    });
+    this.opening.set(id, promise);
+    onCreated?.({ id, cwd: dir, warmReady });
+    return promise;
   }
 
-  async openPath(path: string): Promise<LiveThread> {
+  async create(cwd: string = config.defaultCwd): Promise<LiveThread> {
+    return this.startCreate(cwd);
+  }
+
+  async openPath(path: string, knownId?: string): Promise<LiveThread> {
     const existing = [...this.live.values()].find((t) => t.session.sessionFile === path);
     if (existing) return existing;
     const sm = SessionManager.open(path, config.sessionDir);
-    assertDir(sm.getCwd());
-    return this.adopt(sm);
+    const cwd = sm.getCwd();
+    assertDir(cwd);
+    const id = knownId ?? sm.getSessionId();
+    this.openingCwd.set(id, cwd);
+    try {
+      return await this.adopt(sm);
+    } finally {
+      this.openingCwd.delete(id);
+      this.openingProgress.delete(id);
+      this.openingWatchers.delete(id);
+    }
   }
 
   private async adopt(sessionManager: SessionManager, setup?: (session: AgentSession) => Promise<void>): Promise<LiveThread> {
     const cwd = sessionManager.getCwd();
-    const agentDir = getAgentDir();
-    const settingsManager = SettingsManager.create(cwd, agentDir);
+    const id = sessionManager.getSessionId();
+    this.openingCwd.set(id, cwd);
     const savedModel = sessionManager.buildSessionContext().model;
-    // SDK sessions skip pi's built-in extensions; load the same ones the pi CLI does. MCP sign-in
-    // links go to the thread as a notice, since the server's own browser may be on another machine.
-    let thread: LiveThread | undefined;
-    const resourceLoader = new DefaultResourceLoader({
-      cwd,
-      agentDir,
-      settingsManager,
-      extensionFactories: [
-        { name: "codemode", factory: createCodemodeExtension(), replaceable: true, builtin: true },
-        { name: "tool-search", factory: createToolSearchExtension(), replaceable: true, builtin: true },
-        {
-          name: "mcp",
-          factory: createMcpExtension({
-            openUrl: (url) => thread?.notify(`MCP sign-in: [open the authorization page](${url})`, "info"),
-          }),
-          replaceable: true,
-          builtin: true,
-        },
-      ] as never,
-    });
-    await resourceLoader.reload();
+    const warm = this.takeWarm(cwd);
+    const wasWarmReady = !!warm?.done;
+    let bundle: WarmBundle | undefined;
+
+    if (warm) {
+      if (!wasWarmReady) {
+        this.emitProgress(id, { phase: "resources", label: "Loading extensions & tools", step: 2, total: 4 });
+      }
+      try {
+        bundle = await warm.promise;
+        // Refresh settings so changes made after pre-warming (e.g. defaultModel) apply.
+        await bundle.settingsManager.reload();
+      } catch {
+        bundle = undefined;
+      }
+    }
+
+    if (!bundle) {
+      this.emitProgress(id, { phase: "resources", label: "Loading extensions & tools", step: 2, total: 4 });
+      bundle = await this.buildBundle(cwd);
+    }
+
+    if (!wasWarmReady) {
+      this.emitProgress(id, { phase: "session", label: "Starting agent session", step: 3, total: 4 });
+    }
     const { session, modelFallbackMessage } = await createAgentSession({
       cwd,
       sessionManager,
-      settingsManager,
-      resourceLoader,
+      settingsManager: bundle.settingsManager,
+      resourceLoader: bundle.loader,
       modelRuntime: this.models,
     });
-    thread = new LiveThread(session, this);
+    const thread = new LiveThread(session, this);
+    bundle.mcpHost.thread = thread;
     this.live.set(thread.id, thread);
+    if (!wasWarmReady) {
+      this.emitProgress(id, { phase: "binding", label: "Connecting extensions & models", step: 4, total: 4 });
+    }
     await thread.start();
     // Extension-registered providers (e.g. pi-endpoints) are applied during bindExtensions() in
     // thread.start(), after createAgentSession() already tried to resolve the model. Re-resolve now.
@@ -290,8 +506,8 @@ export class ThreadManager implements ThreadOwner {
       await session.setModel(savedMatch);
       fallbackMsg = undefined;
     } else if (!session.model) {
-      const defProvider = settingsManager.getDefaultProvider();
-      const defModel = settingsManager.getDefaultModel();
+      const defProvider = bundle.settingsManager.getDefaultProvider();
+      const defModel = bundle.settingsManager.getDefaultModel();
       const recovered =
         (defProvider && defModel && this.models.getModel(defProvider, defModel)) ||
         this.models.getAvailableSnapshot()[0];
@@ -304,6 +520,8 @@ export class ThreadManager implements ThreadOwner {
     if (fallbackMsg) thread.notify(fallbackMsg, "warning");
     this.threadsChanged();
     this.modelsChanged();
+    // Refill the warm slot in the background after the current response flushes.
+    this.schedulePrewarm(cwd);
     return thread;
   }
 
@@ -408,7 +626,11 @@ export class ThreadManager implements ThreadOwner {
   }
 
   async shutdown(): Promise<void> {
+    this.closed = true;
     if (this.sweepTimer) clearInterval(this.sweepTimer);
+    for (const timer of this.refillTimers) clearTimeout(timer);
+    this.refillTimers.clear();
+    this.warmLoaders.clear();
     for (const thread of this.live.values()) {
       try {
         thread.dispose();

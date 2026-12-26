@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { ThreadSummary } from "../../../shared/protocol";
-import { Badge, Button, Field, Icon, Menu } from "../cyac";
+import { Badge, Button, Field, GridLoader, Icon, Menu } from "../cyac";
 import { send } from "../socket";
-import { useStore } from "../store";
+import { beginCreateThread, STANDALONE_TERMINAL_KEY, toggleTerminal, useStore } from "../store";
 import { useBrandInfo } from "../theme";
 import { ago, basename, pad, tildify } from "./format";
 import { Logo } from "./Logo";
@@ -82,6 +82,10 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
   const current = useStore((s) => s.current);
   const defaultCwd = useStore((s) => s.defaultCwd);
   const home = useStore((s) => s.home);
+  const creatingThread = useStore((s) => s.creatingThread);
+  const terminalEnabled = useStore((s) => s.terminalEnabled);
+  const termKey = current ?? STANDALONE_TERMINAL_KEY;
+  const termOpen = useStore((s) => !!s.terminalOpen[termKey]);
   const info = useBrandInfo();
   const [creating, setCreating] = useState(false);
   const [cwd, setCwd] = useState("");
@@ -97,7 +101,10 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
         .map((x) => ({ value: String(x.days), label: `Older than ${x.days}d`, code: pad(x.ids.length) }));
 
   const create = () => {
-    send({ type: "create_thread", cwd: cwd.trim() || defaultCwd });
+    if (creatingThread) return;
+    const targetCwd = cwd.trim() || defaultCwd;
+    const reqId = beginCreateThread(targetCwd);
+    send({ type: "create_thread", cwd: targetCwd, reqId });
     setCreating(false);
     setCwd("");
     onPicked?.();
@@ -145,8 +152,8 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
               hint="Absolute path on the server. ~ or ~/… resolves to the home directory. Empty uses the default."
             />
             <div className="sidebar__new-actions">
-              <Button type="submit" size="s">
-                Start
+              <Button type="submit" size="s" disabled={!!creatingThread}>
+                {creatingThread ? "Starting…" : "Start"}
               </Button>
               <Button variant="ghost" size="s" onClick={() => setCreating(false)}>
                 Cancel
@@ -177,10 +184,24 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
       </div>
 
       <ul className="thread-list" onClick={() => onPicked?.()}>
+        {creatingThread && !showArchived && (
+          <li className="thread-item thread-item--creating" role="status" aria-live="polite">
+            <div className="thread-row thread-row--creating">
+              <span className="thread-row__top">
+                <GridLoader label="Starting thread" cell={4} />
+              </span>
+              <span className="thread-row__meta">
+                <span className="thread-row__cwd" title={creatingThread.cwd}>
+                  {basename(creatingThread.cwd) || "/"}
+                </span>
+              </span>
+            </div>
+          </li>
+        )}
         {visible.map((t, i) => (
           <ThreadRow key={t.id} t={t} index={i} active={t.id === current} />
         ))}
-        {loaded && visible.length === 0 && (
+        {loaded && visible.length === 0 && !creatingThread && (
           <li className="thread-list__empty">{showArchived ? "No archived threads." : "No threads yet. Press + to start one."}</li>
         )}
       </ul>
@@ -192,6 +213,20 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
           </Button>
         )}
         <span className="sidebar__foot-spacer" />
+        {terminalEnabled && (
+          <Button
+            variant={termOpen ? "secondary" : "ghost"}
+            size="s"
+            aria-pressed={termOpen}
+            title={current ? "Toggle thread terminal (Ctrl+`)" : "Toggle terminal (Ctrl+`)"}
+            onClick={() => {
+              toggleTerminal(termKey);
+              onPicked?.();
+            }}
+          >
+            <Icon name="terminal" size={14} /> TTY
+          </Button>
+        )}
         <Button variant="ghost" size="s" onClick={() => setSettingsOpen(true)} aria-haspopup="dialog">
           Settings
         </Button>

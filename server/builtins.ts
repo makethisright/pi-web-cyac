@@ -15,6 +15,7 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "ma
 type BuiltinOwner = {
   newThread(from: LiveThread): Promise<void>;
   modelsChanged(): void;
+  invalidateWarm(): void;
 };
 
 function valueOf(r: UIResponse | undefined): string | undefined {
@@ -111,6 +112,7 @@ export async function runBuiltin(owner: BuiltinOwner, thread: LiveThread, text: 
         break;
       }
       await session.reload();
+      owner.invalidateWarm();
       thread.pushCommands();
       thread.pushState();
       owner.modelsChanged();

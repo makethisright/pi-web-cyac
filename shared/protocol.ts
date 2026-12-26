@@ -188,6 +188,17 @@ export interface ThreadState {
   extTitle?: string;
 }
 
+export type ThreadLoadPhase = "settings" | "resources" | "session" | "binding";
+
+export interface ThreadProgress {
+  phase: ThreadLoadPhase;
+  label: string;
+  step: number;
+  total: number;
+  /** Optional sub-detail (e.g. package install progress from pi). */
+  detail?: string;
+}
+
 export interface Snapshot {
   thread: ThreadSummary;
   messages: PiMessage[];
@@ -201,6 +212,8 @@ export interface Snapshot {
   widgets: Record<string, Widget>;
   editorText?: string;
   commands: CommandInfo[];
+  /** Present on fast disk previews while the live session and extensions are still loading. */
+  loading?: ThreadProgress;
 }
 
 // ---------- client -> server ----------
@@ -244,9 +257,10 @@ export type ServerMsg =
   | { type: "widget"; threadId: string; key: string; widget?: Widget }
   | { type: "editor_text"; threadId: string; text: string }
   | { type: "focus"; threadId: string; reqId?: string }
-  | { type: "error"; threadId?: string; message: string };
+  | { type: "thread_progress"; threadId: string; cwd?: string; title?: string; progress: ThreadProgress }
+  | { type: "error"; threadId?: string; reqId?: string; message: string };
 
-// ---------- terminal socket (/ws/term?thread=<id>) ----------
+// ---------- terminal socket (/ws/term, optionally ?thread=<id> or ?cwd=<path>) ----------
 
 export type TermClientMsg =
   | { type: "open"; cols: number; rows: number }

@@ -4,14 +4,15 @@ import "@xterm/xterm/css/xterm.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TermClientMsg, TermServerMsg } from "../../../shared/protocol";
 import { Badge, Button } from "../cyac";
-import { toggleTerminal, useStore } from "../store";
+import { STANDALONE_TERMINAL_KEY, toggleTerminal, useStore } from "../store";
 import { type Theme, useBrand, useTheme } from "../theme";
 import { tildify } from "./format";
 
 /**
- * Interactive shell for a thread, docked under the transcript. The shell runs on the server in the
- * thread's working directory and keeps running while the panel is hidden or the page reloads;
- * reopening reattaches and replays recent output.
+ * Interactive shell docked at the bottom of the view. When tied to a thread it runs in that
+ * thread's working directory; without a thread it runs in the server's default working directory
+ * (or the given cwd). The shell keeps running on the server while the panel is hidden or the page
+ * reloads; reopening reattaches and replays recent output.
  */
 
 type Status = { kind: "connecting" } | { kind: "live"; pid: number } | { kind: "exited"; code: number } | { kind: "error"; message: string };
@@ -72,11 +73,14 @@ const KEYS: { label: string; seq: string; title: string }[] = [
   { label: "→", seq: "\u001b[C", title: "Right" },
 ];
 
-export function TerminalPanel({ threadId }: { threadId: string }) {
+export function TerminalPanel({ threadId, cwd: cwdProp }: { threadId?: string; cwd?: string }) {
   const theme = useTheme();
   const brand = useBrand();
   const home = useStore((s) => s.home);
-  const cwd = useStore((s) => s.threads.find((t) => t.id === threadId)?.cwd);
+  const defaultCwd = useStore((s) => s.defaultCwd);
+  const threadCwd = useStore((s) => (threadId ? s.threads.find((t) => t.id === threadId)?.cwd : undefined));
+  const cwd = threadCwd ?? cwdProp ?? defaultCwd;
+  const termKey = threadId ?? STANDALONE_TERMINAL_KEY;
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const sendRef = useRef<(msg: TermClientMsg) => void>(() => {});
@@ -130,7 +134,8 @@ export function TerminalPanel({ threadId }: { threadId: string }) {
 
     const connect = () => {
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const sock = new WebSocket(`${proto}//${window.location.host}/ws/term?thread=${encodeURIComponent(threadId)}`);
+      const query = threadId ? `?thread=${encodeURIComponent(threadId)}` : "";
+      const sock = new WebSocket(`${proto}//${window.location.host}/ws/term${query}`);
       ws = sock;
       setStatus({ kind: "connecting" });
       sock.onopen = () => {
@@ -267,7 +272,7 @@ export function TerminalPanel({ threadId }: { threadId: string }) {
               Kill
             </Button>
           )}
-          <Button size="xs" variant="ghost" onClick={() => toggleTerminal(threadId, false)} title="Hide the panel (Ctrl+`). The shell keeps running.">
+          <Button size="xs" variant="ghost" onClick={() => toggleTerminal(termKey, false)} title="Hide the panel (Ctrl+`). The shell keeps running.">
             Hide
           </Button>
         </span>

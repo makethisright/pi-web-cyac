@@ -1,5 +1,5 @@
 import type { ClientMsg, ServerMsg } from "../../shared/protocol";
-import { handleServerMessage, pushError, threadFromHash, useStore } from "./store";
+import { clearThreadLoading, handleServerMessage, pushError, threadFromHash, useStore } from "./store";
 
 let ws: WebSocket | null = null;
 let retry = 0;
@@ -39,6 +39,7 @@ function open(): void {
       return;
     }
     if (msg.type === "error" && msg.threadId && msg.threadId === useStore.getState().current && /Unknown thread/.test(msg.message)) {
+      clearThreadLoading(msg.threadId);
       pushError("That thread no longer exists.");
       window.location.hash = "#/";
       return;

@@ -10,11 +10,21 @@ import type {
   PiMessage,
   ServerMsg,
   Snapshot,
+  ThreadProgress,
   ThreadState,
   ThreadSummary,
   UIRequest,
   Widget,
 } from "../../shared/protocol";
+
+export const STANDALONE_TERMINAL_KEY = "__standalone__";
+
+export interface LoadingInfo {
+  cwd?: string;
+  title?: string;
+  progress: ThreadProgress;
+  startedAt: number;
+}
 
 export interface ToolRunView {
   status: "running" | "ok" | "error";
@@ -36,6 +46,8 @@ export interface ThreadView {
   commands: CommandInfo[];
   /** Text an extension put into the editor; seq changes on every set so the composer can react. */
   editorText?: { text: string; seq: number };
+  /** Present when showing a fast disk preview while the live session is still booting. */
+  loading?: ThreadProgress;
 }
 
 export interface AppState {
@@ -50,12 +62,16 @@ export interface AppState {
   version: string;
   /** Server allows the shell panel (PI_WEB_TERMINAL not turned off). */
   terminalEnabled: boolean;
-  /** Threads whose shell panel is showing. The shell itself lives on the server either way. */
+  /** Keys (thread id or STANDALONE_TERMINAL_KEY) whose shell panel is showing. */
   terminalOpen: Record<string, boolean>;
   threads: ThreadSummary[];
   threadsLoaded: boolean;
   current: string | null;
   views: Record<string, ThreadView>;
+  /** Threads currently initializing on the server, keyed by thread id. */
+  loading: Record<string, LoadingInfo>;
+  /** Pending new-thread request before the server replies with its thread id. */
+  creatingThread: { cwd: string; reqId: string; startedAt: number } | null;
   errors: { id: number; message: string; threadId?: string }[];
 }
 
@@ -73,6 +89,8 @@ export const useStore = create<AppState>(() => ({
   threadsLoaded: false,
   current: null,
   views: {},
+  loading: {},
+  creatingThread: null,
   errors: [],
 }));
 
@@ -92,6 +110,7 @@ function viewFromSnapshot(s: Snapshot): ThreadView {
     widgets: s.widgets,
     commands: s.commands ?? [],
     editorText: s.editorText ? { text: s.editorText, seq: ++seq } : undefined,
+    loading: s.loading,
   };
 }
 
@@ -226,7 +245,37 @@ export function handleServerMessage(msg: ServerMsg): void {
       useStore.setState({ threads: msg.threads, threadsLoaded: true });
       return;
     case "snapshot":
-      useStore.setState((st) => ({ views: { ...st.views, [msg.threadId]: viewFromSnapshot(msg.snapshot) } }));
+      useStore.setState((st) => {
+        const loading = { ...st.loading };
+        if (msg.snapshot.loading) {
+          const prev = loading[msg.threadId];
+          loading[msg.threadId] = {
+            cwd: msg.snapshot.thread.cwd ?? prev?.cwd,
+            title: msg.snapshot.thread.title ?? prev?.title,
+            progress: msg.snapshot.loading,
+            startedAt: prev?.startedAt ?? Date.now(),
+          };
+        } else {
+          delete loading[msg.threadId];
+        }
+        return { views: { ...st.views, [msg.threadId]: viewFromSnapshot(msg.snapshot) }, loading };
+      });
+      return;
+    case "thread_progress":
+      useStore.setState((st) => {
+        const prev = st.loading[msg.threadId];
+        const nextLoading: LoadingInfo = {
+          cwd: msg.cwd ?? prev?.cwd,
+          title: msg.title ?? prev?.title,
+          progress: msg.progress,
+          startedAt: prev?.startedAt ?? Date.now(),
+        };
+        const view = st.views[msg.threadId];
+        const views = view?.loading
+          ? { ...st.views, [msg.threadId]: { ...view, loading: msg.progress } }
+          : st.views;
+        return { loading: { ...st.loading, [msg.threadId]: nextLoading }, views };
+      });
       return;
     case "event":
       updateView(msg.threadId, (v) => applyEvent(v, msg.event as PiEvent & Record<string, any>));
@@ -276,9 +325,25 @@ export function handleServerMessage(msg: ServerMsg): void {
       updateView(msg.threadId, (v) => ({ ...v, editorText: { text: msg.text, seq: ++seq } }));
       return;
     case "focus":
+      useStore.setState((st) =>
+        st.creatingThread && (!msg.reqId || st.creatingThread.reqId === msg.reqId)
+          ? { creatingThread: null }
+          : st,
+      );
       navigate(msg.threadId);
       return;
     case "error":
+      useStore.setState((st) => {
+        const clearCreate = st.creatingThread && (!msg.reqId || st.creatingThread.reqId === msg.reqId);
+        const hasLoading = msg.threadId && msg.threadId in st.loading;
+        if (!clearCreate && !hasLoading) return st;
+        const loading = hasLoading ? { ...st.loading } : st.loading;
+        if (msg.threadId && hasLoading) delete loading[msg.threadId];
+        return {
+          ...(clearCreate ? { creatingThread: null } : {}),
+          ...(hasLoading ? { loading } : {}),
+        };
+      });
       pushError(msg.message, msg.threadId);
       return;
   }
@@ -327,9 +392,25 @@ function readTerminalOpen(): Record<string, boolean> {
   }
 }
 
-/** Show or hide a thread's terminal panel; remembered across reloads in this browser. */
-export function toggleTerminal(threadId: string, open?: boolean): void {
-  useStore.setState((s) => ({ terminalOpen: { ...s.terminalOpen, [threadId]: open ?? !s.terminalOpen[threadId] } }));
+/** Marks a new-thread request in flight and returns its correlation id. */
+export function beginCreateThread(cwd: string): string {
+  const reqId = `create-${++seq}`;
+  useStore.setState({ creatingThread: { cwd, reqId, startedAt: Date.now() } });
+  return reqId;
+}
+
+export function clearThreadLoading(threadId: string): void {
+  useStore.setState((st) => {
+    if (!(threadId in st.loading)) return st;
+    const loading = { ...st.loading };
+    delete loading[threadId];
+    return { loading };
+  });
+}
+
+/** Show or hide a terminal panel (thread id or STANDALONE_TERMINAL_KEY); remembered across reloads. */
+export function toggleTerminal(key: string = STANDALONE_TERMINAL_KEY, open?: boolean): void {
+  useStore.setState((s) => ({ terminalOpen: { ...s.terminalOpen, [key]: open ?? !s.terminalOpen[key] } }));
   try {
     const ids = Object.entries(useStore.getState().terminalOpen).filter(([, v]) => v).map(([k]) => k);
     localStorage.setItem("pi-web-term-open", JSON.stringify(ids.slice(-50)));

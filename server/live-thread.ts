@@ -33,6 +33,8 @@ export interface ThreadOwner {
   runBuiltin(thread: LiveThread, text: string): Promise<boolean>;
   summaryFor(thread: LiveThread): ThreadSummary;
   commandActions(thread: LiveThread): ExtensionCommandContextActions;
+  /** Clears pre-warmed resource loaders so subsequent new threads see reloaded extensions/settings. */
+  invalidateWarm(): void;
 }
 
 const MAX_NOTICES = 100;
