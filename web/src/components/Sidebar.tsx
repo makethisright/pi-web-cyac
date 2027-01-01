@@ -228,7 +228,7 @@ export function Sidebar({ onPicked }: { onPicked?: () => void }) {
           </Button>
         )}
         <Button variant="ghost" size="s" onClick={() => setSettingsOpen(true)} aria-haspopup="dialog">
-          Settings
+          <Icon name="settings" size={14} /> Settings
         </Button>
       </div>
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
